@@ -72,6 +72,12 @@ its published SHA-256; pass an absolute cache directory such as the user's
 loopback port. The server transcribes one request at a time. No Python or `uv`
 is required.
 
+`providers/kyutai` streams 24 kHz audio to Kyutai STT 1B (English and French)
+or 2.6B (English) over moshi-server's `/api/asr-streaming` WebSocket and yields
+each word as a draft. `kyutaisrv.New` runs the models through `uv` with
+`moshi`, or `moshi-mlx` on Apple silicon. The client also reaches a stock
+`moshi-server`, sending the API key given to `kyutai.New`.
+
 `providers/vosk` streams 16 kHz or faster audio to a [Vosk](https://alphacephei.com/vosk/)
 server over the [vosk-server](https://github.com/alphacep/vosk-server)
 WebSocket protocol, yielding interim drafts and a phrase transcript at each
