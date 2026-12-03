@@ -118,7 +118,7 @@ func TestStart(t *testing.T) {
 	t.Run("startup cancellation", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		defer cancel()
+		t.Cleanup(cancel)
 		start := time.Now()
 		if _, _, err := Start(ctx, "test", helper("hang-launcher"), accept); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)

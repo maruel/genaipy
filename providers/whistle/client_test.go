@@ -93,7 +93,7 @@ func TestClient(t *testing.T) {
 	})
 	t.Run("cancellation and reuse", func(t *testing.T) {
 		c, done := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer done()
+		t.Cleanup(done)
 		if _, err := transcribe(c, t, w, []byte{0, 0x80}); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("got %v", err)
 		}

@@ -124,7 +124,7 @@ func TestClient(t *testing.T) {
 	t.Run("cancel", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
+		t.Cleanup(cancel)
 		var got error
 		for pcm, err := range c.Synthesize(ctx, Voice{}, "cancel") {
 			if len(pcm) > 0 {
