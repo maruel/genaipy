@@ -5,44 +5,53 @@
 # Build, test, lint, and format the repository.
 
 .DEFAULT_GOAL := help
-.PHONY: help tools custom-gcl fix verify build test test-race smoke git-hooks
+.PHONY: help custom-gcl fix verify build test test-race smoke git-hooks
 
-GOLANGCI_VERSION := 2.15.0
-RUFF_VERSION := 0.17.4
-SHFMT_VERSION := 3.14.1
-export PATH := $(shell go env GOPATH)/bin:$(PATH)
 export PYTHONDONTWRITEBYTECODE := 1
 
-tools:
-	@golangci-lint version 2>/dev/null | grep -Fq 'version $(GOLANGCI_VERSION) ' || go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_VERSION)
-	@ruff --version 2>/dev/null | grep -Fxq 'ruff $(RUFF_VERSION)' || { command -v uv >/dev/null && uv tool install --force ruff==$(RUFF_VERSION); }
-	@shfmt --version 2>/dev/null | grep -Fxq 'v$(SHFMT_VERSION)' || go install mvdan.cc/sh/v3/cmd/shfmt@v$(SHFMT_VERSION)
-	@command -v shellcheck >/dev/null || { echo 'Install shellcheck to run shell checks.' >&2; exit 1; }
-
-custom-gcl: tools
-	@want=$$({ sha256sum .custom-gcl.yml; echo '$(GOLANGCI_VERSION)'; go env GOVERSION; } | sha256sum | cut -d' ' -f1); \
+# The custom-gcl binary is not byte-reproducible (golangci-lint custom builds
+# in a random temp directory and stamps VCS metadata), so staleness is tracked
+# by hashing the build inputs instead of comparing mtimes: the plugin config
+# plus the pinned golangci-lint version and the Go toolchain. A branch switch
+# that recreates .custom-gcl.yml with a fresh timestamp must not trigger a
+# rebuild; a version or config change must.
+custom-gcl:
+	@version=$$(go list -m -f '{{.Version}}' github.com/golangci/golangci-lint/v2) || exit 1; \
+	want=$$({ sha256sum .custom-gcl.yml | cut -d" " -f1; echo "$$version"; go env GOVERSION; } | sha256sum | cut -d" " -f1); \
 	if [ -x custom-gcl ] && [ "$$want" = "$$(cat .custom-gcl.sha 2>/dev/null)" ]; then exit 0; fi; \
-	golangci-lint custom --version v$(GOLANGCI_VERSION) && echo "$$want" > .custom-gcl.sha
+	echo 'Building custom-gcl with the shared project linter plugins (one-off; runs when the config, golangci-lint version, or Go toolchain changes)...'; \
+	go tool golangci-lint custom --version "$$version" && echo "$$want" > .custom-gcl.sha
 
-fix: custom-gcl
-	@./custom-gcl run --show-stats=false --fix ./...
-	@golangci-lint fmt
-	@ruff check --fix .
-	@ruff format .
-	@python3 scripts/update_agents_file_index.py
-	@shfmt -w setup.sh setup-test.sh scripts/install-git-hooks.sh scripts/hooks/pre-commit scripts/hooks/commit-msg
-
+# The one static gate. The gofmt and goimports formatters are checked by
+# custom-gcl run itself (formatters section of .golangci.yml) with its warm
+# analysis cache; a separate `go tool golangci-lint fmt --diff` pass would re-typecheck
+# the whole tree without that cache. Caveat: when another linter fails on the
+# same file, run reports the lint error only, so a formatting problem there
+# surfaces on the next verify after the lint fix. fix applies the formatters
+# through `go tool golangci-lint fmt`.
 verify: custom-gcl
-	@./custom-gcl run --show-stats=false ./...
-	@ruff check .
-	@ruff format --check --quiet .
-	@test -z "$$(shfmt -l setup.sh setup-test.sh scripts/install-git-hooks.sh scripts/hooks/pre-commit scripts/hooks/commit-msg)"
-	@shellcheck setup.sh setup-test.sh scripts/install-git-hooks.sh scripts/hooks/pre-commit scripts/hooks/commit-msg
+	@go tool release check
+	@go mod tidy -diff
 	@go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+	@./custom-gcl run --show-stats=false ./...
+	@uv run --locked ruff format --check --quiet .
+	@uv run --locked ruff check --quiet .
+	@files=$$(git ls-files '*.sh' 'scripts/hooks/*'); [ -z "$$files" ] || go tool shfmt -d $$files
+	@files=$$(git ls-files '*.sh' 'scripts/hooks/*'); [ -z "$$files" ] || shellcheck $$files
 	@# addlicense does not honor .gitignore; exclude model caches and Python environments.
-	@go run github.com/google/addlicense@v1.2.0 -check -ignore 'cache/**' -ignore 'venv/**' -ignore 'venv-test/**' .
-	@python3 scripts/lint_binaries.py
-	@python3 scripts/update_agents_file_index.py --check
+	@go tool addlicense -ignore '.venv/**' -ignore '.ruff_cache/**' -ignore 'cache/**' -ignore 'venv/**' -ignore 'venv-test/**' -check .
+	@uv run --locked python scripts/lint_binaries.py
+	@uv run --locked python scripts/update_agents_file_index.py --check
+
+# Order matters: the index refresh runs last so it matches the fixed tree.
+fix: custom-gcl
+	@go mod tidy
+	@./custom-gcl run --show-stats=false ./... --fix
+	@go tool golangci-lint fmt
+	@uv run --locked ruff check --quiet --fix .
+	@uv run --locked ruff format . >/dev/null
+	@files=$$(git ls-files '*.sh' 'scripts/hooks/*'); [ -z "$$files" ] || go tool shfmt -w $$files
+	@uv run --locked python scripts/update_agents_file_index.py
 
 build:
 	@go build ./...
@@ -62,5 +71,13 @@ git-hooks:
 	@./scripts/install-git-hooks.sh
 
 help:
-	@echo 'make fix, verify, build, test, test-race, git-hooks'
-	@echo 'make smoke installs dependencies and downloads a real model (explicit opt-in).'
+	@echo 'genaipy - Python backends for genai'
+	@echo ''
+	@echo 'Available targets:'
+	@printf '  %-14s - %s\n' 'make fix' 'Apply every autofix, then refresh the file index'
+	@printf '  %-14s - %s\n' 'make verify' 'Static gate: release, gofmt, ruff, shfmt, shellcheck, licenses, binaries, docs'
+	@printf '  %-14s - %s\n' 'make build' 'Build all Go packages'
+	@printf '  %-14s - %s\n' 'make test' 'Run offline Go and Python unit tests'
+	@printf '  %-14s - %s\n' 'make test-race' 'Run offline Go tests with the race detector'
+	@printf '  %-14s - %s\n' 'make smoke' 'Install dependencies and download a real model (explicit opt-in)'
+	@printf '  %-14s - %s\n' 'make git-hooks' 'Install git hooks'

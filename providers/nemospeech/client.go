@@ -75,7 +75,7 @@ var Models = slices.Sorted(maps.Keys(modelLanguages))
 
 // Client transcribes mono S16LE PCM through a NeMo-Speech.cpp server in
 // genai transcription sessions; other provider methods return
-// base.ErrNotSupported.
+// [base.ErrNotSupported].
 type Client struct {
 	base.NotImplemented
 
@@ -107,13 +107,13 @@ func New(client *http.Client, remote string, model Model) (*Client, error) {
 	return r, nil
 }
 
-// ConnectRealtime implements genai.Provider. It requires
-// genai.RealtimeOptionTranscription and transcribes one utterance of 8 to
+// ConnectRealtime implements [genai.Provider]. It requires
+// [genai.RealtimeOptionTranscription] and transcribes one utterance of 8 to
 // 96 kHz PCM; RealtimeOptionAudio.InputFormat defaults to 16 kHz.
 // RealtimeOptionAudio.InputLanguage goes through the model's language mapping,
-// and a language the model does not support is base.ErrNotSupported.
+// and a language the model does not support is [base.ErrNotSupported].
 // Nemotron and Parakeet CTC stream over the server's realtime WebSocket.
-// ParakeetTDT cannot stream: its session buffers up to 10 minutes of audio
+// [ParakeetTDT] cannot stream: its session buffers up to 10 minutes of audio
 // and posts it to the batch endpoint at Commit, so it yields no drafts.
 func (a *Client) ConnectRealtime(ctx context.Context, opts ...genai.RealtimeOption) (genai.RealtimeSession, error) {
 	transcription := false
@@ -175,27 +175,27 @@ func (a *Client) ConnectRealtime(ctx context.Context, opts ...genai.RealtimeOpti
 	return dialSession(ctx, a.client, a.remote, format, code)
 }
 
-// Name implements genai.Provider.
+// Name implements [genai.Provider].
 func (a *Client) Name() string { return "nemospeech" }
 
-// ModelID implements genai.Provider. It is the model index alias.
+// ModelID implements [genai.Provider]. It is the model index alias.
 func (a *Client) ModelID() string { return string(a.model) }
 
-// OutputModalities implements genai.Provider.
+// OutputModalities implements [genai.Provider].
 func (a *Client) OutputModalities() genai.Modalities { return genai.Modalities{genai.ModalityText} }
 
-// Capabilities implements genai.Provider.
+// Capabilities implements [genai.Provider].
 func (a *Client) Capabilities() genai.ProviderCapabilities {
 	return genai.ProviderCapabilities{Realtime: true}
 }
 
-// Scoreboard implements genai.Provider. No smoke qualification exists.
+// Scoreboard implements [genai.Provider]. No smoke qualification exists.
 func (a *Client) Scoreboard() scoreboard.Score { return scoreboard.Score{} }
 
-// HTTPClient implements genai.Provider.
+// HTTPClient implements [genai.Provider].
 func (a *Client) HTTPClient() *http.Client { return a.client }
 
-// Close implements genai.Provider. The client owns no resources.
+// Close implements [genai.Provider]. The client owns no resources.
 func (a *Client) Close() error { return nil }
 
 // transcribe posts complete audio to the batch endpoint with the mapped

@@ -1,6 +1,7 @@
 *.png
 /.custom-gcl.sha
 /.ruff_cache/
+/.venv/
 /cache/
 /custom-gcl
 /go.work

@@ -3,7 +3,7 @@
 // that can be found in the LICENSE file.
 
 // Package batch adapts a recognizer of complete utterances to a transcription
-// genai.RealtimeSession.
+// [genai.RealtimeSession].
 package batch
 
 import (
@@ -24,7 +24,7 @@ type Transcribe func(ctx context.Context, pcm []byte) (string, error)
 
 // NewSession returns a session that buffers up to maxBytes of PCM at
 // sampleRate and calls transcribe on Commit. Receive then yields the final
-// transcript, unless it is empty, and TurnDone, then io.EOF. The session
+// transcript, unless it is empty, and TurnDone, then [io.EOF]. The session
 // transcribes one utterance and never yields drafts.
 func NewSession(sampleRate, maxBytes int, transcribe Transcribe) genai.RealtimeSession {
 	return &session{

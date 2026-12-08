@@ -13,6 +13,7 @@ import (
 )
 
 func TestWhistleSmoke(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("GENAIPY_WHISTLE_SMOKE_PCM")
 	if path == "" {
 		t.Skip("set GENAIPY_WHISTLE_SMOKE_PCM to a 16 kHz mono S16LE speech clip")

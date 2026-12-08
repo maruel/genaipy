@@ -19,6 +19,7 @@ func TestPCMChunks(t *testing.T) {
 	t.Run("valid", func(t *testing.T) {
 		t.Parallel()
 		t.Run("fragmented samples", func(t *testing.T) {
+			t.Parallel()
 			r := &fragmentReader{parts: [][]byte{{1}, {0, 2}, {0}, {3, 0}}}
 			var chunks [][]byte
 			for pcm, err := range pcmChunks(r) {
@@ -32,6 +33,7 @@ func TestPCMChunks(t *testing.T) {
 			}
 		})
 		t.Run("early stop", func(t *testing.T) {
+			t.Parallel()
 			r := &fragmentReader{parts: [][]byte{{1, 0}, {2, 0}}}
 			for _, err := range pcmChunks(r) {
 				if err != nil {
@@ -44,6 +46,7 @@ func TestPCMChunks(t *testing.T) {
 			}
 		})
 		t.Run("empty", func(t *testing.T) {
+			t.Parallel()
 			for pcm, err := range pcmChunks(bytes.NewReader(nil)) {
 				t.Fatalf("empty stream yielded %v, %v", pcm, err)
 			}
@@ -52,6 +55,7 @@ func TestPCMChunks(t *testing.T) {
 	t.Run("error", func(t *testing.T) {
 		t.Parallel()
 		t.Run("odd trailing byte", func(t *testing.T) {
+			t.Parallel()
 			var got error
 			var pcm []byte
 			for chunk, err := range pcmChunks(bytes.NewReader([]byte{1, 0, 2})) {
@@ -63,6 +67,7 @@ func TestPCMChunks(t *testing.T) {
 			}
 		})
 		t.Run("read failure with data", func(t *testing.T) {
+			t.Parallel()
 			sentinel := errors.New("reader failed")
 			var got error
 			var pcm []byte

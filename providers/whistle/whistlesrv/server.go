@@ -64,8 +64,8 @@ func (s *Server) URL() string { return s.url }
 // Close stops the worker and reports an unexpected exit. It is idempotent.
 func (s *Server) Close() error { return s.p.Close() }
 
-// Done implements genai.Server.
+// Done implements [genai.Server].
 func (s *Server) Done() <-chan struct{} { return s.p.Done() }
 
-// Err implements genai.Server.
+// Err implements [genai.Server].
 func (s *Server) Err() error { return s.p.Err() }

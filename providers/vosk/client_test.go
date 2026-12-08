@@ -120,7 +120,9 @@ func input(s string, final bool) genai.RealtimeEvent {
 }
 
 func TestNew(t *testing.T) {
+	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		for _, remote := range []string{"http://127.0.0.1:2700", "ws://vosk:2700/asr"} {
 			c, err := New(http.DefaultClient, remote, English)
 			if err != nil {
@@ -132,6 +134,7 @@ func TestNew(t *testing.T) {
 		}
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name   string
 			client *http.Client
@@ -145,6 +148,7 @@ func TestNew(t *testing.T) {
 			{"model", http.DefaultClient, "http://127.0.0.1", "vosk-model-fr-0.22"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				if _, err := New(tc.client, tc.remote, tc.model); err == nil {
 					t.Fatal("accepted")
 				}
@@ -154,6 +158,7 @@ func TestNew(t *testing.T) {
 }
 
 func TestModels(t *testing.T) {
+	t.Parallel()
 	if !slices.IsSorted(Models) || len(Models) == 0 {
 		t.Fatalf("Models = %q", Models)
 	}
@@ -165,9 +170,13 @@ func TestModels(t *testing.T) {
 }
 
 func TestClient(t *testing.T) {
+	t.Parallel()
 	t.Run("ConnectRealtime", func(t *testing.T) {
+		t.Parallel()
 		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
 			t.Run("phrases", func(t *testing.T) {
+				t.Parallel()
 				f := &fakeServer{
 					replies: []string{
 						`{"partial" : ""}`,
@@ -207,6 +216,7 @@ func TestClient(t *testing.T) {
 				}
 			})
 			t.Run("silence", func(t *testing.T) {
+				t.Parallel()
 				f := &fakeServer{replies: []string{`{"partial" : ""}`}, final: `{"text" : ""}`}
 				s, err := newClient(t, f.start(t)).ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{})
 				if err != nil {
@@ -221,6 +231,7 @@ func TestClient(t *testing.T) {
 				}
 			})
 			t.Run("alternatives", func(t *testing.T) {
+				t.Parallel()
 				f := &fakeServer{final: `{"alternatives" : [{"text" : "lights on", "confidence" : 210.5}, {"text" : "light son", "confidence" : 200.1}]}`}
 				s, err := newClient(t, f.start(t)).ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{})
 				if err != nil {
@@ -234,6 +245,7 @@ func TestClient(t *testing.T) {
 			})
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			c := newClient(t, "http://127.0.0.1:1")
 			for _, tc := range []struct {
 				name string
@@ -246,6 +258,7 @@ func TestClient(t *testing.T) {
 				{"server turn detection", []genai.RealtimeOption{genai.RealtimeOptionTranscription{}, genai.RealtimeTurnServer}, "server turn detection"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					_, err := c.ConnectRealtime(t.Context(), tc.opts...)
 					e, ok := errors.AsType[*base.ErrNotSupported](err)
 					if !ok || !slices.Contains(e.Options, tc.want) {
@@ -254,6 +267,7 @@ func TestClient(t *testing.T) {
 				})
 			}
 			t.Run("server failure", func(t *testing.T) {
+				t.Parallel()
 				f := &fakeServer{replies: []string{""}}
 				s, err := newClient(t, f.start(t)).ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{})
 				if err != nil {
@@ -271,6 +285,7 @@ func TestClient(t *testing.T) {
 				}
 			})
 			t.Run("odd audio", func(t *testing.T) {
+				t.Parallel()
 				f := &fakeServer{}
 				s, err := newClient(t, f.start(t)).ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{})
 				if err != nil {
@@ -282,6 +297,7 @@ func TestClient(t *testing.T) {
 				}
 			})
 			t.Run("send after commit", func(t *testing.T) {
+				t.Parallel()
 				f := &fakeServer{final: `{"text" : ""}`}
 				s, err := newClient(t, f.start(t)).ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{})
 				if err != nil {

@@ -98,7 +98,9 @@ func fakeServe(mode string, args []string) int {
 }
 
 func TestDownload(t *testing.T) {
+	t.Parallel()
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		if _, err := Download(t.Context(), "relative", ""); err == nil {
 			t.Error("relative cache accepted")
 		}
@@ -170,6 +172,7 @@ func TestServer(t *testing.T) {
 			}
 		})
 		t.Run("missing executable", func(t *testing.T) {
+			t.Parallel()
 			if _, err := New(t.Context(), filepath.Join(t.TempDir(), "nemo-speech"), nemospeech.ParakeetTDT); err == nil {
 				t.Fatal("missing executable accepted")
 			}

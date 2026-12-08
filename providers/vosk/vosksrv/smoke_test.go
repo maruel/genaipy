@@ -19,6 +19,7 @@ import (
 )
 
 func TestVoskSmoke(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("GENAIPY_VOSK_SMOKE_PCM")
 	if path == "" {
 		t.Skip("set GENAIPY_VOSK_SMOKE_PCM to a 16 kHz mono S16LE English speech clip")

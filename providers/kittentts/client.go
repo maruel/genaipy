@@ -45,7 +45,7 @@ func New(client *http.Client, remote string) (*Client, error) {
 	return &Client{client: client, remote: strings.TrimRight(remote, "/")}, nil
 }
 
-// Synthesize streams text spoken by voice as aligned SampleRate PCM chunks
+// Synthesize streams text spoken by voice as aligned [SampleRate] PCM chunks
 // with independent owned storage.
 //
 // voice.Name must be one of the loaded model's voices; empty means

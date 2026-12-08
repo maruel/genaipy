@@ -51,7 +51,7 @@ var modelLanguages = map[Model][]string{
 }
 
 // Client transcribes mono S16LE PCM through a Vosk server in genai
-// transcription sessions; other provider methods return base.ErrNotSupported.
+// transcription sessions; other provider methods return [base.ErrNotSupported].
 type Client struct {
 	base.NotImplemented
 
@@ -79,11 +79,11 @@ func New(client *http.Client, remote string, model Model) (*Client, error) {
 	return &Client{client: client, remote: remote, model: model}, nil
 }
 
-// ConnectRealtime implements genai.Provider. It requires
-// genai.RealtimeOptionTranscription and streams one utterance of 16 to 96 kHz
+// ConnectRealtime implements [genai.Provider]. It requires
+// [genai.RealtimeOptionTranscription] and streams one utterance of 16 to 96 kHz
 // PCM; RealtimeOptionAudio.InputFormat defaults to 16 kHz. Vosk downsamples to
 // the models' 16 kHz and never upsamples. RealtimeOptionAudio.InputLanguage is
-// only checked against the model's language; another is base.ErrNotSupported.
+// only checked against the model's language; another is [base.ErrNotSupported].
 func (c *Client) ConnectRealtime(ctx context.Context, opts ...genai.RealtimeOption) (genai.RealtimeSession, error) {
 	transcription := false
 	format := genai.AudioFormat{SampleRate: 16000}
@@ -135,27 +135,27 @@ func (c *Client) ConnectRealtime(ctx context.Context, opts ...genai.RealtimeOpti
 	return dialSession(ctx, c.client, strings.TrimRight(c.remote, "/"), format)
 }
 
-// Name implements genai.Provider.
+// Name implements [genai.Provider].
 func (c *Client) Name() string { return "vosk" }
 
-// ModelID implements genai.Provider.
+// ModelID implements [genai.Provider].
 func (c *Client) ModelID() string { return string(c.model) }
 
-// OutputModalities implements genai.Provider.
+// OutputModalities implements [genai.Provider].
 func (c *Client) OutputModalities() genai.Modalities { return genai.Modalities{genai.ModalityText} }
 
-// Capabilities implements genai.Provider.
+// Capabilities implements [genai.Provider].
 func (c *Client) Capabilities() genai.ProviderCapabilities {
 	return genai.ProviderCapabilities{Realtime: true}
 }
 
-// Scoreboard implements genai.Provider. No smoke qualification exists.
+// Scoreboard implements [genai.Provider]. No smoke qualification exists.
 func (c *Client) Scoreboard() scoreboard.Score { return scoreboard.Score{} }
 
-// HTTPClient implements genai.Provider.
+// HTTPClient implements [genai.Provider].
 func (c *Client) HTTPClient() *http.Client { return c.client }
 
-// Close implements genai.Provider. The client owns no resources.
+// Close implements [genai.Provider]. The client owns no resources.
 func (c *Client) Close() error { return nil }
 
 var _ genai.Provider = (*Client)(nil)

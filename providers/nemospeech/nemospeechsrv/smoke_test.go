@@ -19,6 +19,7 @@ import (
 )
 
 func TestServerSmoke(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("GENAIPY_NEMOSPEECH_SMOKE_PCM")
 	if path == "" {
 		t.Skip("set GENAIPY_NEMOSPEECH_SMOKE_PCM to a 16 kHz mono S16LE speech clip")

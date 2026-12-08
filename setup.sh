@@ -11,7 +11,7 @@ readonly script_dir
 cd -- "$script_dir"
 
 if [ ! -d venv ]; then
-	python3 -m venv venv
+  python3 -m venv venv
 fi
 
 "$script_dir/venv/bin/python" -m pip install -U pip

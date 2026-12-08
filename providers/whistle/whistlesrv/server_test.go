@@ -20,6 +20,7 @@ import (
 )
 
 func TestServer(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	err := os.WriteFile(filepath.Join(dir, "needle.py"), []byte(`class Whistle:
     def __init__(self, weights=None):

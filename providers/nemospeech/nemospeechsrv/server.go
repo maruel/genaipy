@@ -135,7 +135,7 @@ func New(ctx context.Context, exe string, model nemospeech.Model) (*Server, erro
 	}
 }
 
-// URL is the server's base URL for nemospeech.New.
+// URL is the server's base URL for [nemospeech.New].
 func (s *Server) URL() string {
 	return s.url
 }
@@ -147,10 +147,10 @@ func (s *Server) Close() error {
 	return s.err
 }
 
-// Done implements genai.Server.
+// Done implements [genai.Server].
 func (s *Server) Done() <-chan struct{} { return s.done }
 
-// Err implements genai.Server.
+// Err implements [genai.Server].
 func (s *Server) Err() error {
 	select {
 	case <-s.done:

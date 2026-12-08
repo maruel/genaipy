@@ -137,20 +137,20 @@ func NewServer(ctx context.Context, script, cacheDir, logName string, extraArgs 
 	}
 }
 
-// Close implements genai.Server.
+// Close implements [genai.Server].
 func (s *Server) Close() error {
 	s.cancel()
 	<-s.done
 	return s.err
 }
 
-// URL implements genai.Server.
+// URL implements [genai.Server].
 func (s *Server) URL() string { return s.url }
 
-// Done implements genai.Server.
+// Done implements [genai.Server].
 func (s *Server) Done() <-chan struct{} { return s.done }
 
-// Err implements genai.Server.
+// Err implements [genai.Server].
 func (s *Server) Err() error {
 	select {
 	case <-s.done:

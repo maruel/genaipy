@@ -190,6 +190,7 @@ func TestNewServer(t *testing.T) {
 			})
 		}
 		t.Run("arguments", func(t *testing.T) {
+			t.Parallel()
 			for _, arg := range []string{"--host=0.0.0.0", "--port", "--prompt=test"} {
 				_, err := NewServer(t.Context(), "llm.py", t.TempDir(), filepath.Join(t.TempDir(), "server.log"), []string{arg})
 				if err == nil {
@@ -237,6 +238,7 @@ func TestNewServer(t *testing.T) {
 }
 
 func TestNeedRecreate(t *testing.T) {
+	t.Parallel()
 	cache := preparedCache(t)
 	if needRecreate(cache) {
 		t.Fatal("prepared cache considered stale")
@@ -250,6 +252,7 @@ func TestNeedRecreate(t *testing.T) {
 }
 
 func TestRecreate(t *testing.T) {
+	t.Parallel()
 	cache := preparedCache(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -265,6 +268,7 @@ func TestRecreate(t *testing.T) {
 }
 
 func TestModelSmoke(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("GENAIPY_MODEL_SMOKE") != "1" {
 		t.Skip("set GENAIPY_MODEL_SMOKE=1 to install Python dependencies and download a real model")
 	}

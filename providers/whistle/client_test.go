@@ -21,6 +21,7 @@ import (
 )
 
 func TestClient(t *testing.T) {
+	t.Parallel()
 	// The fake worker returns the sample count of each window.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
@@ -44,6 +45,7 @@ func TestClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("new", func(t *testing.T) {
+		t.Parallel()
 		if w.ModelID() != DefaultModel {
 			t.Errorf("ModelID = %q", w.ModelID())
 		}
@@ -60,12 +62,14 @@ func TestClient(t *testing.T) {
 		}
 	})
 	t.Run("long utterance", func(t *testing.T) {
+		t.Parallel()
 		text, err := transcribe(t.Context(), t, w, make([]byte, 16000*2*31))
 		if err != nil || text != "480000 16000" {
 			t.Fatalf("got %q, %v", text, err)
 		}
 	})
 	t.Run("failures", func(t *testing.T) {
+		t.Parallel()
 		for _, n := range []int{4, 6} {
 			if _, err := transcribe(t.Context(), t, w, make([]byte, n)); err == nil {
 				t.Errorf("%d bytes: no error", n)
@@ -73,6 +77,7 @@ func TestClient(t *testing.T) {
 		}
 	})
 	t.Run("options", func(t *testing.T) {
+		t.Parallel()
 		if _, err := w.ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{}, &genai.RealtimeOptionAudio{InputLanguage: "de-CH"}); err != nil {
 			t.Fatal(err)
 		}
@@ -92,6 +97,7 @@ func TestClient(t *testing.T) {
 		}
 	})
 	t.Run("cancellation and reuse", func(t *testing.T) {
+		t.Parallel()
 		c, done := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		t.Cleanup(done)
 		if _, err := transcribe(c, t, w, []byte{0, 0x80}); !errors.Is(err, context.DeadlineExceeded) {

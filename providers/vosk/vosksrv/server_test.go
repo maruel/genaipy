@@ -51,6 +51,7 @@ class KaldiRecognizer:
 `
 
 func TestServer(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "vosk.py"), []byte(fakeVosk), 0o600); err != nil {
 		t.Fatal(err)
@@ -73,6 +74,7 @@ func TestServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		r, err := c.ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{})
 		if err != nil {
 			t.Fatal(err)
@@ -111,6 +113,7 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		r, err := c.ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{})
 		if err != nil {
 			t.Fatal(err)
@@ -129,6 +132,7 @@ func TestServer(t *testing.T) {
 }
 
 func TestDigests(t *testing.T) {
+	t.Parallel()
 	if got := slices.Sorted(maps.Keys(digests)); !slices.Equal(got, vosk.Models) {
 		t.Errorf("digests cover %q, want %q", got, vosk.Models)
 	}

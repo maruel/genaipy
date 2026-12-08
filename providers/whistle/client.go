@@ -36,8 +36,8 @@ const DefaultModel = "Cactus-Compute/whistle"
 // Immutable.
 var Languages = []string{"de", "en", "es", "fr", "it", "nl", "pl"}
 
-// Client is a genai.Provider whose ConnectRealtime opens transcription
-// sessions; other provider methods return base.ErrNotSupported.
+// Client is a [genai.Provider] whose ConnectRealtime opens transcription
+// sessions; other provider methods return [base.ErrNotSupported].
 type Client struct {
 	base.NotImplemented
 
@@ -64,11 +64,11 @@ func New(client *http.Client, remote, model string) (*Client, error) {
 	return &Client{client: client, remote: strings.TrimRight(remote, "/"), model: model}, nil
 }
 
-// ConnectRealtime implements genai.Provider. It requires
-// genai.RealtimeOptionTranscription and transcribes one utterance of 16 kHz
+// ConnectRealtime implements [genai.Provider]. It requires
+// [genai.RealtimeOptionTranscription] and transcribes one utterance of 16 kHz
 // PCM, buffering up to 10 minutes until Commit; it yields no drafts. Whistle
 // has no language input, so RealtimeOptionAudio.InputLanguage is only checked
-// against Languages; another is base.ErrNotSupported.
+// against Languages; another is [base.ErrNotSupported].
 func (w *Client) ConnectRealtime(_ context.Context, opts ...genai.RealtimeOption) (genai.RealtimeSession, error) {
 	transcription := false
 	var unsupported []string
@@ -116,27 +116,27 @@ func (w *Client) ConnectRealtime(_ context.Context, opts ...genai.RealtimeOption
 	return batch.NewSession(sampleRate, sampleRate*2*600, w.transcribe), nil
 }
 
-// Name implements genai.Provider.
+// Name implements [genai.Provider].
 func (w *Client) Name() string { return "whistle" }
 
-// ModelID implements genai.Provider.
+// ModelID implements [genai.Provider].
 func (w *Client) ModelID() string { return w.model }
 
-// OutputModalities implements genai.Provider.
+// OutputModalities implements [genai.Provider].
 func (w *Client) OutputModalities() genai.Modalities { return genai.Modalities{genai.ModalityText} }
 
-// Capabilities implements genai.Provider.
+// Capabilities implements [genai.Provider].
 func (w *Client) Capabilities() genai.ProviderCapabilities {
 	return genai.ProviderCapabilities{Realtime: true}
 }
 
-// Scoreboard implements genai.Provider. No smoke qualification exists.
+// Scoreboard implements [genai.Provider]. No smoke qualification exists.
 func (w *Client) Scoreboard() scoreboard.Score { return scoreboard.Score{} }
 
-// HTTPClient implements genai.Provider.
+// HTTPClient implements [genai.Provider].
 func (w *Client) HTTPClient() *http.Client { return w.client }
 
-// Close implements genai.Provider. The client owns no resources.
+// Close implements [genai.Provider]. The client owns no resources.
 func (w *Client) Close() error { return nil }
 
 // sampleRate is Whistle's only input rate.

@@ -21,6 +21,7 @@ import (
 )
 
 func TestSession(t *testing.T) {
+	t.Parallel()
 	// next reads one event with a new Receive call, which resumes where the
 	// previous one stopped.
 	next := func(ctx context.Context, s genai.RealtimeSession) (genai.RealtimeEvent, error) {
@@ -30,6 +31,7 @@ func TestSession(t *testing.T) {
 		return e, err
 	}
 	t.Run("utterance", func(t *testing.T) {
+		t.Parallel()
 		var got []byte
 		s := NewSession(16000, 8, func(_ context.Context, pcm []byte) (string, error) {
 			got = pcm
@@ -75,6 +77,7 @@ func TestSession(t *testing.T) {
 		}
 	})
 	t.Run("empty transcript", func(t *testing.T) {
+		t.Parallel()
 		s := NewSession(16000, 8, func(context.Context, []byte) (string, error) { return "", nil })
 		if err := s.Send(t.Context(), genai.RealtimeInputContent{Commit: true}); err != nil {
 			t.Fatal(err)
@@ -84,6 +87,7 @@ func TestSession(t *testing.T) {
 		}
 	})
 	t.Run("failure", func(t *testing.T) {
+		t.Parallel()
 		calls := 0
 		want := errors.New("boom")
 		s := NewSession(16000, 8, func(context.Context, []byte) (string, error) {
@@ -103,6 +107,7 @@ func TestSession(t *testing.T) {
 		}
 	})
 	t.Run("ends", func(t *testing.T) {
+		t.Parallel()
 		s := NewSession(16000, 8, func(context.Context, []byte) (string, error) { return "", nil })
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()

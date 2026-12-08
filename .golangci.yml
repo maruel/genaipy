@@ -7,6 +7,7 @@
 version: "2"
 run:
   tests: true
+  allow-parallel-runners: true
 linters:
   enable:
     - asasalint
@@ -58,6 +59,7 @@ linters:
     - noctx
     - nolintlint
     - nosprintfhostport
+    - paralleltest
     - perfsprint
     - prealloc
     - predeclared
@@ -88,6 +90,11 @@ linters:
         type: module
         description: Methods must be declared in the same file as their receiver type, in one contiguous block.
         settings: {}
+    funcorder:
+      orders:
+        - constructor
+        - public
+        - private
     exhaustive:
       default-signifies-exhaustive: true
     gocritic:

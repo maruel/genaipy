@@ -42,8 +42,8 @@ const (
 
 // Config selects the worker's model and model cache.
 //
-// Zero values use DefaultModel and the user's cache directory under
-// genaipy/kittentts. Model must be one of kittentts.Models. CacheDir
+// Zero values use [DefaultModel] and the user's cache directory under
+// genaipy/kittentts. Model must be one of [kittentts.Models]. CacheDir
 // must be absolute when set.
 type Config struct {
 	Model    string
@@ -52,14 +52,14 @@ type Config struct {
 
 var _ genai.Server = (*Server)(nil)
 
-// Server owns a KittenTTS worker process producing kittentts.SampleRate PCM.
+// Server owns a KittenTTS worker process producing [kittentts.SampleRate] PCM.
 type Server struct {
 	p   *worker.Process
 	url string
 }
 
 // New starts the worker, installing the pinned uv and its pinned Python
-// package if needed. Startup downloads the model at its kittentts.Revision
+// package if needed. Startup downloads the model at its [kittentts.Revision]
 // when it is absent from the cache. ctx owns the worker lifetime; call Close when
 // finished.
 func New(ctx context.Context, cfg Config) (*Server, error) {
@@ -116,16 +116,16 @@ func start(ctx context.Context, cfg Config, newCmd func(context.Context) *exec.C
 	return &Server{p: p, url: u}, nil
 }
 
-// URL is the worker's base URL for kittentts.New.
+// URL is the worker's base URL for [kittentts.New].
 func (s *Server) URL() string { return s.url }
 
 // Close stops the worker and reports an unexpected exit. It is idempotent.
 func (s *Server) Close() error { return s.p.Close() }
 
-// Done implements genai.Server.
+// Done implements [genai.Server].
 func (s *Server) Done() <-chan struct{} { return s.p.Done() }
 
-// Err implements genai.Server.
+// Err implements [genai.Server].
 func (s *Server) Err() error { return s.p.Err() }
 
 func command(ctx context.Context, uvExe string, cfg Config, revision string) *exec.Cmd {

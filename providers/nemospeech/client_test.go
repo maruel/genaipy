@@ -319,6 +319,7 @@ func TestNew(t *testing.T) {
 			{"unknown model", "http://localhost", "nemotron-x", http.DefaultClient},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				if _, err := New(tc.client, tc.remote, tc.model); err == nil {
 					t.Fatal("expected configuration error")
 				}

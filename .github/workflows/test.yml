@@ -7,8 +7,9 @@
 name: Test
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
+    branches: [main, "v*"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,5 +42,5 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       - run: make verify
