@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/gofrs/flock v0.13.2
-	github.com/maruel/genai v0.12.0
+	github.com/maruel/genai v0.12.1
 	golang.org/x/text v0.44.0
 	gopkg.in/dnaeon/go-vcr.v4 v4.0.8
 )
