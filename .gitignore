@@ -7,5 +7,4 @@
 /go.work
 /go.work.sum
 /venv-test/
-/venv/
 __pycache__/

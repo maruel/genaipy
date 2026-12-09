@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +29,8 @@ import (
 
 	"github.com/gofrs/flock"
 )
+
+var logger = slog.New(slog.DiscardHandler)
 
 type entry struct {
 	name, link, body string
@@ -117,7 +120,7 @@ func TestInstall(t *testing.T) {
 			u, downloads := serve(t, "ns-1.tar.gz", archive, digestOf(archive))
 			cache := t.TempDir()
 			for range 2 {
-				exe, err := Install(t.Context(), http.DefaultClient, u, "", "ns-1", filepath.Join(cache, "ns-1"), "bin/tool")
+				exe, err := Install(t.Context(), logger, http.DefaultClient, u, "", "ns-1", filepath.Join(cache, "ns-1"), "bin/tool")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -149,7 +152,7 @@ func TestInstall(t *testing.T) {
 			var wg sync.WaitGroup
 			for i := range n {
 				wg.Go(func() {
-					exe, err := Install(t.Context(), http.DefaultClient, u, "", "ns-4", dir, "bin/tool")
+					exe, err := Install(t.Context(), logger, http.DefaultClient, u, "", "ns-4", dir, "bin/tool")
 					if err != nil {
 						t.Error(err)
 					}
@@ -176,7 +179,7 @@ func TestInstall(t *testing.T) {
 			archive := zipArchive(t, entry{name: "tool", body: "exe"}, entry{name: "other", body: "x"})
 			u, _ := serve(t, "ns-2.zip", archive, digestOf(archive))
 			dir := filepath.Join(t.TempDir(), "ns-2")
-			exe, err := Install(t.Context(), http.DefaultClient, u, "", "", dir, "tool")
+			exe, err := Install(t.Context(), logger, http.DefaultClient, u, "", "", dir, "tool")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -192,7 +195,7 @@ func TestInstall(t *testing.T) {
 			archive := zipArchive(t, entry{name: "tool", body: "exe"})
 			// A pinned digest never reads the published checksum.
 			u, requests := serve(t, "ns-5.zip", archive, "not-hex")
-			if _, err := Install(t.Context(), http.DefaultClient, u, digestOf(archive), "", filepath.Join(t.TempDir(), "ns-5"), "tool"); err != nil {
+			if _, err := Install(t.Context(), logger, http.DefaultClient, u, digestOf(archive), "", filepath.Join(t.TempDir(), "ns-5"), "tool"); err != nil {
 				t.Fatal(err)
 			}
 			if n := requests.Load(); n != 1 {
@@ -210,7 +213,7 @@ func TestInstall(t *testing.T) {
 			}
 			archive := tarGz(t, entry{name: "ns-3/bin/tool", body: "new"})
 			u, _ := serve(t, "ns-3.tar.gz", archive, digestOf(archive))
-			exe, err := Install(t.Context(), http.DefaultClient, u, "", "ns-3", filepath.Join(cache, "ns-3"), "bin/tool")
+			exe, err := Install(t.Context(), logger, http.DefaultClient, u, "", "ns-3", filepath.Join(cache, "ns-3"), "bin/tool")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -247,7 +250,7 @@ func TestInstall(t *testing.T) {
 				t.Parallel()
 				u, _ := serve(t, "ns.tar.gz", tc.archive, digestOf(tc.archive))
 				cache := t.TempDir()
-				if _, err := Install(t.Context(), http.DefaultClient, u, "", "ns", filepath.Join(cache, "ns"), "bin/tool"); err == nil {
+				if _, err := Install(t.Context(), logger, http.DefaultClient, u, "", "ns", filepath.Join(cache, "ns"), "bin/tool"); err == nil {
 					t.Fatal("unsafe archive accepted")
 				}
 				if _, err := os.Stat(filepath.Join(cache, "ns")); !os.IsNotExist(err) {
@@ -260,7 +263,7 @@ func TestInstall(t *testing.T) {
 			archive := tarGz(t, entry{name: "ns/bin/tool", body: "tampered"})
 			u, _ := serve(t, "ns.tar.gz", archive, digestOf([]byte("expected")))
 			cache := t.TempDir()
-			if _, err := Install(t.Context(), http.DefaultClient, u, "", "ns", filepath.Join(cache, "ns"), "bin/tool"); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+			if _, err := Install(t.Context(), logger, http.DefaultClient, u, "", "ns", filepath.Join(cache, "ns"), "bin/tool"); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 				t.Fatalf("error = %v", err)
 			}
 			// The lock file stays: removing it would let a waiter hold a lock
@@ -273,7 +276,7 @@ func TestInstall(t *testing.T) {
 			t.Parallel()
 			archive := tarGz(t, entry{name: "ns/bin/tool", body: "tampered"})
 			u, _ := serve(t, "ns.tar.gz", archive, digestOf(archive))
-			if _, err := Install(t.Context(), http.DefaultClient, u, digestOf([]byte("expected")), "ns", filepath.Join(t.TempDir(), "ns"), "bin/tool"); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+			if _, err := Install(t.Context(), logger, http.DefaultClient, u, digestOf([]byte("expected")), "ns", filepath.Join(t.TempDir(), "ns"), "bin/tool"); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 				t.Fatalf("error = %v", err)
 			}
 		})
@@ -288,26 +291,71 @@ func TestInstall(t *testing.T) {
 			t.Cleanup(func() { _ = held.Close() })
 			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 			t.Cleanup(cancel)
-			if _, err := Install(ctx, http.DefaultClient, u, "", "ns", dir, "bin/tool"); !errors.Is(err, context.DeadlineExceeded) {
+			if _, err := Install(ctx, logger, http.DefaultClient, u, "", "ns", dir, "bin/tool"); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("error = %v", err)
 			}
 			if n := requests.Load(); n != 0 {
 				t.Errorf("requests = %d, want 0", n)
 			}
 		})
+		t.Run("nil logger", func(t *testing.T) {
+			t.Parallel()
+			u, requests := serve(t, "ns.tar.gz", nil, "")
+			if _, err := Install(t.Context(), nil, http.DefaultClient, u, "", "ns", filepath.Join(t.TempDir(), "ns"), "bin/tool"); err == nil || requests.Load() != 0 {
+				t.Fatalf("error = %v after %d requests", err, requests.Load())
+			}
+		})
 		t.Run("malformed checksum", func(t *testing.T) {
 			t.Parallel()
 			u, _ := serve(t, "ns.tar.gz", nil, "not-hex")
-			if _, err := Install(t.Context(), http.DefaultClient, u, "", "ns", filepath.Join(t.TempDir(), "ns"), "bin/tool"); err == nil || !strings.Contains(err.Error(), "malformed") {
+			if _, err := Install(t.Context(), logger, http.DefaultClient, u, "", "ns", filepath.Join(t.TempDir(), "ns"), "bin/tool"); err == nil || !strings.Contains(err.Error(), "malformed") {
 				t.Fatalf("error = %v", err)
 			}
 		})
 		t.Run("missing build", func(t *testing.T) {
 			t.Parallel()
 			u, _ := serve(t, "other.tar.gz", nil, "")
-			if _, err := Install(t.Context(), http.DefaultClient, strings.Replace(u, "other", "ns", 1), "", "ns", filepath.Join(t.TempDir(), "ns"), "bin/tool"); err == nil || !strings.Contains(err.Error(), "release has no ns.tar.gz") {
+			if _, err := Install(t.Context(), logger, http.DefaultClient, strings.Replace(u, "other", "ns", 1), "", "ns", filepath.Join(t.TempDir(), "ns"), "bin/tool"); err == nil || !strings.Contains(err.Error(), "release has no ns.tar.gz") {
 				t.Fatalf("error = %v", err)
 			}
 		})
+	})
+}
+
+func TestFile(t *testing.T) {
+	t.Parallel()
+	body := []byte("weights")
+	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
+		u, requests := serve(t, "m.gguf", body, "")
+		path := filepath.Join(t.TempDir(), "rev", "m.gguf")
+		for range 2 {
+			if err := File(t.Context(), logger, http.DefaultClient, u, digestOf(body), path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := requests.Load(); n != 1 {
+			t.Errorf("requests = %d, want 1", n)
+		}
+		if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, body) {
+			t.Errorf("file = %q, %v", b, err)
+		}
+		if leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".*")); len(leftovers) != 0 {
+			t.Errorf("staging files left: %q", leftovers)
+		}
+	})
+	t.Run("error", func(t *testing.T) {
+		t.Parallel()
+		u, _ := serve(t, "m.gguf", body, "")
+		path := filepath.Join(t.TempDir(), "m.gguf")
+		if err := File(t.Context(), logger, http.DefaultClient, u, digestOf([]byte("expected")), path); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+			t.Fatalf("error = %v", err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("unverified file published: %v", err)
+		}
+		if err := File(t.Context(), nil, http.DefaultClient, u, digestOf(body), path); err == nil {
+			t.Error("nil logger accepted")
+		}
 	})
 }

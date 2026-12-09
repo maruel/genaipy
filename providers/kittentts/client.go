@@ -15,11 +15,11 @@ import (
 	"fmt"
 	"io"
 	"iter"
-	"log/slog"
 	"mime"
 	"net/http"
-	"net/url"
 	"strings"
+
+	"github.com/maruel/genaipy/internal/speech"
 )
 
 // DefaultVoice is the voice New selects when none is given.
@@ -28,21 +28,17 @@ const DefaultVoice = "Jasper"
 // Client sends synthesis requests to a KittenTTS worker. It is safe for
 // concurrent use.
 type Client struct {
-	client *http.Client
-	remote string
+	srv *speech.Server
 }
 
 // New configures a KittenTTS worker at remote, its base URL. client is
 // required.
 func New(client *http.Client, remote string) (*Client, error) {
-	if client == nil {
-		return nil, errors.New("KittenTTS HTTP client is required")
+	srv, err := speech.NewServer(client, remote)
+	if err != nil {
+		return nil, fmt.Errorf("KittenTTS: %w", err)
 	}
-	u, err := url.Parse(remote)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("KittenTTS worker must be an HTTP base URL without credentials, query or fragment")
-	}
-	return &Client{client: client, remote: strings.TrimRight(remote, "/")}, nil
+	return &Client{srv: srv}, nil
 }
 
 // Synthesize streams text spoken by voice as aligned [SampleRate] PCM chunks
@@ -63,22 +59,18 @@ func (c *Client) Synthesize(ctx context.Context, voice Voice, text string) iter.
 			yield(nil, fmt.Errorf("encode KittenTTS request: %w", err))
 			return
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.remote+"/synthesize", bytes.NewReader(data))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.srv.URL+"/synthesize", bytes.NewReader(data))
 		if err != nil {
 			yield(nil, fmt.Errorf("create KittenTTS request: %w", err))
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := c.client.Do(req)
+		resp, err := c.srv.Client.Do(req)
 		if err != nil {
 			yield(nil, fmt.Errorf("post KittenTTS request: %w", err))
 			return
 		}
-		defer func() {
-			if err := resp.Body.Close(); err != nil {
-				slog.WarnContext(ctx, "kittentts: close response body", "err", err)
-			}
-		}()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			yield(nil, errors.Join(fmt.Errorf("KittenTTS HTTP status %s: %s", resp.Status, strings.TrimSpace(string(body))), err))

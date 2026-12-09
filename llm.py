@@ -10,7 +10,6 @@ import http.server
 import json
 import logging
 import os
-import signal
 import sys
 import threading
 import time
@@ -19,7 +18,6 @@ import huggingface_hub
 import torch
 import transformers
 
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEVICE = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 DTYPE = torch.float16 if DEVICE in ("cuda", "mps") else torch.float32
 
@@ -101,32 +99,6 @@ def load_mistral_nemo():
 class Handler(http.server.BaseHTTPRequestHandler):
     _pipe = None
 
-    def do_GET(self):
-        try:
-            if self.path == "/health":
-                self.on_health()
-            else:
-                self.reply_json(
-                    {
-                        "error": {
-                            "type": "unknown path",
-                            "message": self.path,
-                        }
-                    },
-                    status=400,
-                )
-        except Exception as e:
-            self.reply_json(
-                {
-                    "error": {
-                        "type": "exception",
-                        "message": str(e),
-                    }
-                },
-                status=500,
-            )
-            print(str(e), file=sys.stderr)
-
     def do_POST(self):
         try:
             logging.info("Got request %s", self.path)
@@ -161,9 +133,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(json.dumps(data).encode("ascii"))
-
-    def on_health(self):
-        self.reply_json({"status": "ok", "pid": os.getpid()})
 
     def on_quit(self):
         try:
@@ -267,17 +236,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
         logging.info("Generated text in %.1fs", time.time() - start)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=sys.modules[__name__].__doc__, allow_abbrev=False)
-    parser.add_argument("--token", help="Create a read token at htps://huggingface.co/settings/tokens")
-    parser.add_argument(
-        "--host",
-        default="localhost",
-        help="Host to listen to. Use 0.0.0.0 to listen on all IPs",
-    )
-    parser.add_argument("--port", default=8031, type=int)
+def exit_on_stdin_eof() -> None:
+    # EOF ends the server even if only the uv launcher is killed.
+    sys.stdin.buffer.read()
+    os._exit(0)
+
+
+def serve(httpd: http.server.HTTPServer, control) -> None:
+    """Writes the readiness line to control and serves until stdin closes."""
+    host, port = httpd.server_address[:2]
+    threading.Thread(target=exit_on_stdin_eof, daemon=True).start()
+    control.write(json.dumps({"url": f"http://{host}:{port}"}) + "\n")
+    control.flush()
+    logging.info("Started server on %s:%d", host, port)
+    try:
+        httpd.serve_forever()
+    finally:
+        httpd.server_close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--token", help="Create a read token at https://huggingface.co/settings/tokens")
+    parser.add_argument("--host", default="127.0.0.1", help="Address to listen on. Use 0.0.0.0 to listen on all IPs")
+    parser.add_argument("--port", default=0, type=int, help="Port to listen on; 0 selects a free port")
     parser.add_argument("--model", default="meta-llama/Llama-3.2-3B-Instruct", help="Hugging Face text model ID")
     args = parser.parse_args()
+    # Stdout carries only the readiness line; libraries may print.
+    control = sys.stdout
+    sys.stdout = sys.stderr
     logging.basicConfig(level=logging.INFO)
 
     if args.token:
@@ -288,25 +275,7 @@ def main():
     # Handler._pipe = load_phi_3_mini()
     # Handler._pipe = load_mistral_nemo()
     logging.info("Model loaded using %s", DEVICE)
-    httpd = http.server.HTTPServer((args.host, args.port), Handler)
-    logging.info(f"Started server on port {args.host}:{args.port}")
-
-    def handle(signum, frame):
-        # It tried various way to quick cleanly but it's just a pain.
-        # TODO: Figure out how to do it the right way.
-        logging.info("Got signal")
-        # httpd.server_close()
-        # logging.info("Did server_close")
-        sys.exit(0)
-
-    signal.signal(signal.SIGINT, handle)
-    signal.signal(signal.SIGTERM, handle)
-
-    try:
-        httpd.serve_forever()
-    finally:
-        httpd.server_close()
-    logging.info("quitting (this never runs)")
+    serve(http.server.HTTPServer((args.host, args.port), Handler), control)
     return 0
 
 

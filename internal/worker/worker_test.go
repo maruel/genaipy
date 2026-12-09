@@ -23,14 +23,10 @@ import (
 func TestStart(t *testing.T) {
 	t.Parallel()
 	accept := func([]byte) error { return nil }
-	// Sequential: it replaces the default logger before the parallel subtests
-	// run.
-	t.Run("stderr lines", func(t *testing.T) { //nolint:paralleltest // slog.SetDefault is global.
+	t.Run("stderr lines", func(t *testing.T) {
+		t.Parallel()
 		records := make(chan slog.Record, 16)
-		prev := slog.Default()
-		slog.SetDefault(slog.New(&chanHandler{records: records}))
-		t.Cleanup(func() { slog.SetDefault(prev) })
-		p, _, err := Start(t.Context(), "test", helper("stderr"), accept)
+		p, _, err := Start(t.Context(), slog.New(&chanHandler{records: records}), "test", helper("stderr"), accept)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +56,7 @@ func TestStart(t *testing.T) {
 		var got string
 		// The launcher runs the worker as a grandchild, as uv run does: Close
 		// returns only once the grandchild released stdout.
-		p, u, err := Start(t.Context(), "test", helper("launcher"), func(line []byte) error {
+		p, u, err := Start(t.Context(), slog.New(slog.DiscardHandler), "test", helper("launcher"), func(line []byte) error {
 			got = string(line)
 			return nil
 		})
@@ -83,7 +79,7 @@ func TestStart(t *testing.T) {
 	})
 	t.Run("exit after ready", func(t *testing.T) {
 		t.Parallel()
-		p, _, err := Start(t.Context(), "test", helper("crash"), accept)
+		p, _, err := Start(t.Context(), slog.New(slog.DiscardHandler), "test", helper("crash"), accept)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,20 +94,23 @@ func TestStart(t *testing.T) {
 	t.Run("startup failure", func(t *testing.T) {
 		t.Parallel()
 		for _, mode := range []string{"exit", "not-json", "bad-url"} {
-			if _, _, err := Start(t.Context(), "test", helper(mode), accept); err == nil {
+			if _, _, err := Start(t.Context(), slog.New(slog.DiscardHandler), "test", helper(mode), accept); err == nil {
 				t.Errorf("%s accepted", mode)
 			}
 		}
-		if _, _, err := Start(t.Context(), "test", helper("exit"), accept); err == nil || !strings.Contains(err.Error(), "exit status 3") {
+		if _, _, err := Start(t.Context(), nil, "test", helper("serve"), accept); err == nil {
+			t.Error("nil logger accepted")
+		}
+		if _, _, err := Start(t.Context(), slog.New(slog.DiscardHandler), "test", helper("exit"), accept); err == nil || !strings.Contains(err.Error(), "exit status 3") {
 			t.Errorf("exit status lost: %v", err)
 		}
 		want := errors.New("rejected")
-		if _, _, err := Start(t.Context(), "test", helper("serve"), func([]byte) error { return want }); !errors.Is(err, want) {
+		if _, _, err := Start(t.Context(), slog.New(slog.DiscardHandler), "test", helper("serve"), func([]byte) error { return want }); !errors.Is(err, want) {
 			t.Errorf("ready error = %v", err)
 		}
 		bad := func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, "/nonexistent") }
 		// exec.Cmd.Start closes the stdin pipe itself on failure.
-		if _, _, err := Start(t.Context(), "test", bad, accept); err == nil || errors.Is(err, os.ErrClosed) {
+		if _, _, err := Start(t.Context(), slog.New(slog.DiscardHandler), "test", bad, accept); err == nil || errors.Is(err, os.ErrClosed) {
 			t.Errorf("missing executable error = %v", err)
 		}
 	})
@@ -120,7 +119,7 @@ func TestStart(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		t.Cleanup(cancel)
 		start := time.Now()
-		if _, _, err := Start(ctx, "test", helper("hang-launcher"), accept); !errors.Is(err, context.DeadlineExceeded) {
+		if _, _, err := Start(ctx, slog.New(slog.DiscardHandler), "test", helper("hang-launcher"), accept); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
 		}
 		if d := time.Since(start); d > 5*time.Second {

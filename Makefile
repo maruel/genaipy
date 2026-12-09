@@ -5,7 +5,7 @@
 # Build, test, lint, and format the repository.
 
 .DEFAULT_GOAL := help
-.PHONY: help custom-gcl fix verify build test test-race smoke git-hooks
+.PHONY: help custom-gcl fix verify build test test-race git-hooks
 
 export PYTHONDONTWRITEBYTECODE := 1
 
@@ -38,8 +38,8 @@ verify: custom-gcl
 	@uv run --locked ruff check --quiet .
 	@files=$$(git ls-files '*.sh' 'scripts/hooks/*'); [ -z "$$files" ] || go tool shfmt -d $$files
 	@files=$$(git ls-files '*.sh' 'scripts/hooks/*'); [ -z "$$files" ] || shellcheck $$files
-	@# addlicense does not honor .gitignore; exclude model caches and Python environments.
-	@go tool addlicense -ignore '.venv/**' -ignore '.ruff_cache/**' -ignore 'cache/**' -ignore 'venv/**' -ignore 'venv-test/**' -check .
+	@# addlicense does not honor .gitignore; exclude model caches, Python environments and recordings.
+	@go tool addlicense -ignore '.venv/**' -ignore '.ruff_cache/**' -ignore 'cache/**' -ignore 'venv-test/**' -ignore '**/testdata/**' -check .
 	@uv run --locked python scripts/lint_binaries.py
 	@uv run --locked python scripts/update_agents_file_index.py --check
 
@@ -56,16 +56,14 @@ fix: custom-gcl
 build:
 	@go build ./...
 
-# Default tests are offline; models and Python model packages are not required.
+# Default tests are offline: they replay recordings and need no model or Python
+# model package.
 test:
 	@go test ./...
 	@python3 -m unittest discover -s tests
 
 test-race:
 	@go test -race ./...
-
-smoke:
-	@GENAIPY_MODEL_SMOKE=1 go test -run '^TestModelSmoke$$' -timeout 20m -v .
 
 git-hooks:
 	@./scripts/install-git-hooks.sh
@@ -79,5 +77,4 @@ help:
 	@printf '  %-14s - %s\n' 'make build' 'Build all Go packages'
 	@printf '  %-14s - %s\n' 'make test' 'Run offline Go and Python unit tests'
 	@printf '  %-14s - %s\n' 'make test-race' 'Run offline Go tests with the race detector'
-	@printf '  %-14s - %s\n' 'make smoke' 'Install dependencies and download a real model (explicit opt-in)'
 	@printf '  %-14s - %s\n' 'make git-hooks' 'Install git hooks'

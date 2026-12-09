@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/maruel/genai/base"
+	"github.com/maruel/genaipy/internal/speech"
 	"golang.org/x/text/language"
 )
 
@@ -49,47 +50,45 @@ var modelLanguages = map[Model][]string{
 	},
 }
 
-// languageMapper resolves a spoken language to the value a request carries.
+// languageMapper resolves a spoken language, a BCP 47 tag, to the value a
+// request carries.
 //
-// language.Und resolves to "" for every model: the model chooses. A supported
-// language resolves to "" when the model has no language input and detects
-// the language itself.
-type languageMapper func(lang language.Tag) (string, error)
+// An empty or undetermined tag resolves to "" for every model: the model
+// chooses. A supported language resolves to "" when the model has no
+// language input and detects the language itself. The shared rule of
+// [speech.Language] decides which tags are malformed or unsupported.
+type languageMapper func(tag string) (string, error)
 
 // detectedLanguages accepts the listed ISO 639 base languages and sends
 // nothing: the model detects the language from the audio.
 func detectedLanguages(bases ...string) languageMapper {
-	return func(lang language.Tag) (string, error) {
-		if lang == language.Und {
-			return "", nil
-		}
-		if b, _ := lang.Base(); !slices.Contains(bases, b.String()) {
-			return "", unsupportedLanguage(lang)
+	return func(tag string) (string, error) {
+		if _, err := speech.Language(tag, bases); err != nil {
+			return "", fmt.Errorf("NeMo-Speech: %w", err)
 		}
 		return "", nil
 	}
 }
 
-// localeLanguages sends the closest listed locale. A match below
-// language.High fails, such as a different script or an unrelated language.
-func localeLanguages(locales ...string) languageMapper {
+// localeLanguages sends the closest of locales, whose base languages are
+// bases. A match below language.High fails, such as a different script.
+func localeLanguages(bases []string, locales ...string) languageMapper {
 	tags := make([]language.Tag, len(locales))
 	for i, l := range locales {
 		tags[i] = language.MustParse(l)
 	}
 	m := language.NewMatcher(tags)
-	return func(lang language.Tag) (string, error) {
-		if lang == language.Und {
-			return "", nil
+	return func(tag string) (string, error) {
+		if b, err := speech.Language(tag, bases); err != nil || b == "" {
+			if err != nil {
+				err = fmt.Errorf("NeMo-Speech: %w", err)
+			}
+			return "", err
 		}
-		if _, i, c := m.Match(lang); c >= language.High {
+		// speech.Language parsed it.
+		if _, i, c := m.Match(language.MustParse(tag)); c >= language.High {
 			return locales[i], nil
 		}
-		return "", unsupportedLanguage(lang)
+		return "", fmt.Errorf("NeMo-Speech language %q: %w", tag, &base.ErrNotSupported{Options: []string{"language"}})
 	}
-}
-
-// unsupportedLanguage reports a spoken language the model cannot transcribe.
-func unsupportedLanguage(lang language.Tag) error {
-	return fmt.Errorf("NeMo-Speech model does not support spoken language %q: %w", lang, &base.ErrNotSupported{Options: []string{"input language " + lang.String()}})
 }

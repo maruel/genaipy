@@ -2,7 +2,7 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
-// Package release installs release archives verified by published SHA-256.
+// Package release installs release archives and files verified by SHA-256.
 package release
 
 import (
@@ -42,8 +42,12 @@ import (
 // published. The operating system releases the lock when its holder exits, so
 // a crashed installer leaves no stale lock. The lock file stays on disk:
 // removing it would let a waiter hold a lock on the unlinked file while a
-// newcomer locks a new one. ctx cancels the wait.
-func Install(ctx context.Context, client *http.Client, u, digest, root, dir, exe string) (string, error) {
+// newcomer locks a new one. ctx cancels the wait. logger, required, records
+// downloads.
+func Install(ctx context.Context, logger *slog.Logger, client *http.Client, u, digest, root, dir, exe string) (string, error) {
+	if logger == nil {
+		return "", errors.New("logger is required")
+	}
 	name := path.Base(u)
 	exePath := filepath.Join(dir, filepath.FromSlash(exe))
 	// The marker holds the verified digest and is written last.
@@ -74,7 +78,7 @@ func Install(ctx context.Context, client *http.Client, u, digest, root, dir, exe
 		return "", err
 	}
 	defer func() { _ = os.Remove(archive.Name()) }()
-	slog.InfoContext(ctx, "release: downloading", "url", u)
+	logger.InfoContext(ctx, "release: downloading", "url", u)
 	err = download(ctx, client, u, digest, archive)
 	if err2 := archive.Close(); err == nil {
 		err = err2
@@ -112,12 +116,57 @@ func Install(ctx context.Context, client *http.Client, u, digest, root, dir, exe
 	return exePath, nil
 }
 
+// File downloads u to dst unless dst exists. The download must match
+// digest, a hexadecimal SHA-256. It stages beside dst and renames into place,
+// so an existing dst is complete. Downloaders of dst, in this process or
+// another, take turns through an exclusive lock on dst+".lock", as [Install]
+// does. ctx cancels the wait. logger, required, records downloads.
+func File(ctx context.Context, logger *slog.Logger, client *http.Client, u, digest, dst string) error {
+	if logger == nil {
+		return errors.New("logger is required")
+	}
+	if isFile(dst) {
+		return nil
+	}
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	lock := flock.New(dst + ".lock")
+	if _, err := lock.TryLockContext(ctx, 100*time.Millisecond); err != nil {
+		return fmt.Errorf("lock %s: %w", dst, err)
+	}
+	defer func() { _ = lock.Close() }()
+	if isFile(dst) {
+		return nil
+	}
+	f, err := os.CreateTemp(dir, ".download-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	logger.InfoContext(ctx, "release: downloading", "url", u)
+	err = download(ctx, client, u, digest, f)
+	if err2 := f.Close(); err == nil {
+		err = err2
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), dst)
+}
+
 // installed reports whether the tree of marker is complete.
 func installed(marker, exe string) bool {
 	if _, err := os.Stat(marker); err != nil {
 		return false
 	}
-	fi, err := os.Stat(exe)
+	return isFile(exe)
+}
+
+// isFile reports whether name is a regular file.
+func isFile(name string) bool {
+	fi, err := os.Stat(name)
 	return err == nil && fi.Mode().IsRegular()
 }
 

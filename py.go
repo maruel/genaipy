@@ -6,236 +6,137 @@
 package genaipy
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"net"
-	"net/http"
+	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/maruel/genai"
-	"github.com/maruel/genai/base"
+	"github.com/maruel/genaipy/internal/uv"
+	"github.com/maruel/genaipy/internal/worker"
+)
+
+// Script is a Python runtime that [NewServer] runs.
+type Script string
+
+const (
+	// ImageGen generates an image per POST /api/generate request.
+	ImageGen Script = "image_gen.py"
+	// LLM serves an OpenAI-compatible POST /v1/chat/completions.
+	LLM Script = "llm.py"
+)
+
+// runtime returns the script's source and direct dependencies.
+func (s Script) runtime() (string, []string, error) {
+	switch s {
+	case ImageGen:
+		return imageGenPy, []string{accelerate, diffusers, huggingfaceHub, peft, torch, transformers}, nil
+	case LLM:
+		return llmPy, []string{accelerate, huggingfaceHub, protobuf, sentencepiece, torch, transformers}, nil
+	default:
+		return "", nil, fmt.Errorf("unknown script %q", s)
+	}
+}
+
+// Direct dependencies of the scripts. The version bounds are owner-managed.
+//
+// PyPI's torch wheels bundle CUDA on Linux, and run on the CPU, or MPS on
+// Apple silicon, on macOS and Windows. Select another accelerator's wheels through uv's index settings,
+// as https://docs.astral.sh/uv/guides/integration/pytorch/ describes; the
+// worker inherits the environment, such as UV_INDEX.
+const (
+	// accelerate places the model on devices: transformers requires it for
+	// device_map, and diffusers uses it for low memory loading.
+	accelerate     = "accelerate>=1.0"
+	diffusers      = "diffusers>=0.32"
+	huggingfaceHub = "huggingface-hub>=0.27"
+	// peft backs diffusers' load_lora_weights.
+	peft = "peft>=0.14"
+	// protobuf and sentencepiece let transformers load a model whose
+	// repository has a SentencePiece tokenizer.model but no tokenizer.json.
+	protobuf      = "protobuf>=5.29"
+	sentencepiece = "sentencepiece>=0.2"
+	torch         = "torch>=2.6"
+	// transformers also provides the text encoders of diffusers pipelines.
+	transformers  = "transformers>=4.56"
+	pythonVersion = "3.12"
+)
+
+var (
+	//go:embed image_gen.py
+	imageGenPy string
+	//go:embed llm.py
+	llmPy string
 )
 
 var _ genai.Server = (*Server)(nil)
 
-// Server owns a Python backend process. Its lifetime is bounded by the context
-// passed to NewServer or by Close.
+// Server owns a Python backend process.
 type Server struct {
-	url    string
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error // Written before done closes.
+	p   *worker.Process
+	url string
 }
 
-// NewServer prepares a Python virtualenv and starts llm.py or image_gen.py.
-//
-// It may install dependencies and download models. Readiness uses the model's
-// health endpoint and process identity, without generating a response. Startup
-// is bounded by ctx and a ten minute timeout. The caller owns Close on success.
-// extraArgs cannot override the launcher's address or server mode.
-func NewServer(ctx context.Context, script, cacheDir, logName string, extraArgs []string) (*Server, error) {
-	if script != "llm.py" && script != "image_gen.py" {
-		return nil, errors.New("script must be llm.py or image_gen.py")
-	}
-	if !filepath.IsAbs(cacheDir) {
-		return nil, errors.New("cacheDir must be an absolute path")
-	}
-	if !filepath.IsAbs(logName) {
-		return nil, errors.New("logName must be an absolute path")
-	}
-	for _, arg := range extraArgs {
-		if arg == "--host" || strings.HasPrefix(arg, "--host=") || arg == "--port" || strings.HasPrefix(arg, "--port=") || arg == "--prompt" || strings.HasPrefix(arg, "--prompt=") {
-			return nil, fmt.Errorf("launcher owns server address and mode: %s", arg)
-		}
-	}
-	readyCtx, readyCancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer readyCancel()
-	if needRecreate(cacheDir) {
-		if err := recreate(readyCtx, cacheDir); err != nil {
-			return nil, err
-		}
-	}
-	l, err := (&net.ListenConfig{}).Listen(readyCtx, "tcp", "127.0.0.1:0")
+// NewServer starts script on a free loopback port, installing the pinned uv,
+// Python and the script's dependencies when needed. It may download models.
+// ctx owns the server lifetime; logger, required, records installs and server
+// output. args are passed to the script, e.g. llm.py's --model; the server owns
+// --host and --port, and image_gen.py's one-shot --prompt is rejected. Call
+// [Server.Close] when finished.
+func NewServer(ctx context.Context, logger *slog.Logger, script Script, args []string) (*Server, error) {
+	src, pkgs, err := script.runtime()
 	if err != nil {
 		return nil, err
 	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port) //nolint:forcetypeassert // TCP listeners use TCP addresses.
-	if err := l.Close(); err != nil {
-		return nil, err
-	}
-	bin, exe := "bin", "python3"
-	if runtime.GOOS == "windows" {
-		bin, exe = "Scripts", "python.exe"
-	}
-	args := append([]string{script, "--host", "127.0.0.1", "--port", port}, extraArgs...)
-	log, err := os.OpenFile(logName, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create log file: %w", err)
-	}
-	procCtx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(procCtx, filepath.Join(cacheDir, "venv", bin, exe), args...)
-	cmd.Dir = cacheDir
-	// UTF-8 mode makes open() and stdio default to UTF-8 instead of the Windows
-	// ANSI code page.
-	cmd.Env = append(cmd.Environ(), "PYTHONUTF8=1")
-	cmd.Stdout, cmd.Stderr = log, log
-	if err = cmd.Start(); err != nil {
-		cancel()
-		return nil, errors.Join(fmt.Errorf("failed to start Python: %w", err), log.Close())
-	}
-	s := &Server{url: "http://127.0.0.1:" + port, cancel: cancel, done: make(chan struct{})}
-	go func() {
-		// CommandContext kills the child on cancellation.
-		err := base.ServerExit(cmd.Wait(), cmd.ProcessState, procCtx.Err() != nil, os.Kill)
-		s.err = errors.Join(err, log.Close())
-		close(s.done)
-	}()
-	hc := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}}
-	defer hc.CloseIdleConnections()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-s.done:
-			err = s.err
-			cancel()
-			if err == nil {
-				err = errors.New("process exited early; look at logs to diagnose")
-			}
-			return nil, err
-		case <-readyCtx.Done():
-			return nil, errors.Join(readyCtx.Err(), s.Close())
-		case <-ticker.C:
-			req, err := http.NewRequestWithContext(readyCtx, http.MethodGet, s.url+"/health", http.NoBody)
-			if err != nil {
-				return nil, errors.Join(err, s.Close())
-			}
-			resp, err := hc.Do(req)
-			if err != nil {
-				continue
-			}
-			var health struct {
-				Status string `json:"status"`
-				PID    int    `json:"pid"`
-			}
-			err = json.NewDecoder(resp.Body).Decode(&health)
-			err = errors.Join(err, resp.Body.Close())
-			if err == nil && resp.StatusCode == http.StatusOK && health.Status == "ok" && health.PID == cmd.Process.Pid {
-				return s, nil
+	for _, a := range args {
+		for _, f := range []string{"--host", "--port", "--prompt"} {
+			if a == f || strings.HasPrefix(a, f+"=") {
+				return nil, fmt.Errorf("NewServer owns %s", f)
 			}
 		}
 	}
+	uvExe, err := uv.Install(ctx, logger)
+	if err != nil {
+		return nil, err
+	}
+	return start(ctx, logger, script, func(ctx context.Context) *exec.Cmd { return command(ctx, uvExe, src, pkgs, args) })
 }
 
-// Close implements [genai.Server].
-func (s *Server) Close() error {
-	s.cancel()
-	<-s.done
-	return s.err
-}
-
-// URL implements [genai.Server].
+// URL is the server's base URL.
 func (s *Server) URL() string { return s.url }
 
+// Close stops the server and reports an unexpected exit. It is idempotent.
+func (s *Server) Close() error { return s.p.Close() }
+
 // Done implements [genai.Server].
-func (s *Server) Done() <-chan struct{} { return s.done }
+func (s *Server) Done() <-chan struct{} { return s.p.Done() }
 
 // Err implements [genai.Server].
-func (s *Server) Err() error {
-	select {
-	case <-s.done:
-		return s.err
-	default:
-		return nil
+func (s *Server) Err() error { return s.p.Err() }
+
+func start(ctx context.Context, logger *slog.Logger, script Script, newCmd func(context.Context) *exec.Cmd) (*Server, error) {
+	p, u, err := worker.Start(ctx, logger, string(script), newCmd, func([]byte) error { return nil })
+	if err != nil {
+		return nil, err
 	}
+	return &Server{p: p, url: u}, nil
 }
 
-var (
-	//go:embed image_gen.py
-	imageGenPy []byte
-	//go:embed llm.py
-	llmPy []byte
-	//go:embed requirements.txt
-	requirementsTxt []byte
-	//go:embed setup.bat
-	setupBat []byte
-	//go:embed setup.sh
-	setupSh []byte
-)
-
-func needRecreate(cache string) bool {
-	// pyvenv.cfg can exist even when dependency installation failed.
-	if _, err := os.Stat(filepath.Join(cache, ".setup-complete")); err != nil {
-		return true
+func command(ctx context.Context, uvExe, src string, pkgs, args []string) *exec.Cmd {
+	a := make([]string, 0, 9+2*len(pkgs)+len(args))
+	a = append(a, "run", "--isolated", "--no-project", "--python", pythonVersion)
+	for _, p := range pkgs {
+		a = append(a, "--with", p)
 	}
-	if _, err := os.Stat(filepath.Join(cache, "venv", "pyvenv.cfg")); err != nil {
-		return true
-	}
-	if b, err := os.ReadFile(filepath.Join(cache, "image_gen.py")); err != nil || !bytes.Equal(b, imageGenPy) {
-		return true
-	}
-	if b, err := os.ReadFile(filepath.Join(cache, "llm.py")); err != nil || !bytes.Equal(b, llmPy) {
-		return true
-	}
-	if b, err := os.ReadFile(filepath.Join(cache, "requirements.txt")); err != nil || !bytes.Equal(b, requirementsTxt) {
-		return true
-	}
-	name := "setup.sh"
-	content := setupSh
-	if runtime.GOOS == "windows" {
-		name = "setup.bat"
-		content = setupBat
-	}
-	if b, err := os.ReadFile(filepath.Join(cache, name)); err != nil || !bytes.Equal(b, content) {
-		return true
-	}
-	return false
-}
-
-func recreate(ctx context.Context, cache string) error {
-	if err := os.MkdirAll(cache, 0o755); err != nil {
-		return err
-	}
-	if err := os.Remove(filepath.Join(cache, ".setup-complete")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(cache, "image_gen.py"), imageGenPy, 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(cache, "llm.py"), llmPy, 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(cache, "requirements.txt"), requirementsTxt, 0o644); err != nil {
-		return err
-	}
-	name := "setup.sh"
-	content := setupSh
-	if runtime.GOOS == "windows" {
-		name = "setup.bat"
-		content = setupBat
-	}
-	if err := os.WriteFile(filepath.Join(cache, name), content, 0o755); err != nil {
-		return err
-	}
-	c := exec.CommandContext(ctx, filepath.Join(cache, name))
-	if runtime.GOOS == "windows" {
-		c = exec.CommandContext(ctx, "cmd.exe", "/c", filepath.Join(cache, name))
-	}
-	c.Dir = cache
-	c.Stdout = os.Stdout
-	c.Stderr = os.Stderr
-	if err := c.Run(); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(cache, ".setup-complete"), nil, 0o644)
+	a = append(a, "python", "-u", "-c", src)
+	a = append(a, args...)
+	cmd := exec.CommandContext(ctx, uvExe, a...)
+	// Keep model download progress out of logs without hiding warnings or
+	// errors. UTF-8 mode makes open() and stdio default to UTF-8 instead of the
+	// Windows ANSI code page.
+	cmd.Env = append(os.Environ(), "HF_HUB_DISABLE_PROGRESS_BARS=1", "PYTHONUTF8=1")
+	return cmd
 }

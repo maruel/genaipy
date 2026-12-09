@@ -40,13 +40,16 @@ type Process struct {
 // process, and waits for the worker's readiness line: a JSON object whose
 // "url" member is http://127.0.0.1:<port> without a path. ready first
 // validates the worker's other members, such as a startup error. Later stdout
-// lines and stderr are logged under name. On Windows, the process runs
+// lines and stderr are logged to logger, required, under name. On Windows, the process runs
 // without a console window.
 //
 // ctx owns the process lifetime. The worker must exit when its stdin reaches
 // EOF: a launcher such as uv may run it as a grandchild that killing the
 // launcher would orphan.
-func Start(ctx context.Context, name string, newCmd func(context.Context) *exec.Cmd, ready func([]byte) error) (*Process, string, error) {
+func Start(ctx context.Context, logger *slog.Logger, name string, newCmd func(context.Context) *exec.Cmd, ready func([]byte) error) (*Process, string, error) {
+	if logger == nil {
+		return nil, "", errors.New("logger is required")
+	}
 	procCtx, cancel := context.WithCancel(ctx)
 	cmd := newCmd(procCtx)
 	HideConsole(cmd)
@@ -70,10 +73,10 @@ func Start(ctx context.Context, name string, newCmd func(context.Context) *exec.
 	go func() {
 		sc := bufio.NewScanner(erd)
 		for sc.Scan() {
-			slog.InfoContext(ctx, name, "stderr", sc.Text())
+			logger.InfoContext(ctx, name, "stderr", sc.Text())
 		}
 		if err := sc.Err(); err != nil {
-			slog.WarnContext(ctx, name+" stderr", "err", err)
+			logger.WarnContext(ctx, name+" stderr", "err", err)
 			// Draining keeps the worker from blocking on a full pipe.
 			_, _ = io.Copy(io.Discard, erd)
 		}
@@ -91,10 +94,10 @@ func Start(ctx context.Context, name string, newCmd func(context.Context) *exec.
 			close(lines)
 		}
 		for sc.Scan() {
-			slog.InfoContext(ctx, name, "line", sc.Text())
+			logger.InfoContext(ctx, name, "line", sc.Text())
 		}
 		if err := sc.Err(); err != nil {
-			slog.WarnContext(ctx, name+" stdout", "err", err)
+			logger.WarnContext(ctx, name+" stdout", "err", err)
 		}
 	}()
 	go func() {
@@ -156,10 +159,13 @@ func (p *Process) Err() error {
 	}
 }
 
+// readyLine is the URL member of the worker's readiness line.
+type readyLine struct {
+	URL string `json:"url"`
+}
+
 func readyURL(line []byte) (string, error) {
-	var msg struct {
-		URL string `json:"url"`
-	}
+	var msg readyLine
 	if err := json.Unmarshal(line, &msg); err != nil {
 		return "", err
 	}

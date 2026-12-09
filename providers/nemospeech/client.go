@@ -5,30 +5,27 @@
 // Package nemospeech transcribes speech through an NVIDIA NeMo-Speech.cpp
 // server, such as one nemospeechsrv runs.
 //
+// [Client.Transcribe] uploads a complete WAV file with every model.
+// [Client.ConnectRealtime] streams PCM over the server's realtime WebSocket
+// with the streaming models: every model but [ParakeetTDT].
+//
 // See https://github.com/NVIDIA/NeMo-Speech.cpp/blob/main/docs/api.md.
 package nemospeech
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
-	"mime/multipart"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
 	"github.com/maruel/genai/scoreboard"
-	"github.com/maruel/genaipy/internal/batch"
-	"golang.org/x/text/language"
+	"github.com/maruel/genaipy/internal/speech"
 )
 
 // Model names an ASR model in NeMo-Speech.cpp's model index
@@ -40,8 +37,8 @@ import (
 type Model string
 
 // Languages returns the sorted ISO 639 base languages that m transcribes,
-// from its model card; ConnectRealtime rejects another input language. It
-// returns nil for a model New rejects.
+// from its model card; [Client] rejects another language. It
+// returns nil for a model [New] rejects.
 //
 // Immutable: callers share the result.
 func (m Model) Languages() []string { return modelLanguages[m] }
@@ -62,27 +59,26 @@ const (
 	// ParakeetCTC is nvidia/parakeet-ctc-1.1b, English only.
 	ParakeetCTC Model = "parakeet-ctc"
 	// ParakeetTDT is nvidia/parakeet-tdt-0.6b-v3. It detects 25 European
-	// languages and has no language input. Measured on NeMo-Speech.cpp 0.3.0
+	// languages and has no language input. It cannot stream: only
+	// [Client.Transcribe] serves it. Measured on NeMo-Speech.cpp 0.3.0
 	// (CPU, q8_0): English, French and German clips were transcribed in their
 	// spoken language.
 	ParakeetTDT Model = "parakeet-tdt"
 )
 
-// Models are the models New accepts, sorted.
+// Models are the models [New] accepts, sorted.
 //
 // Immutable.
 var Models = slices.Sorted(maps.Keys(modelLanguages))
 
-// Client transcribes mono S16LE PCM through a NeMo-Speech.cpp server in
-// genai transcription sessions; other provider methods return
-// [base.ErrNotSupported].
+// Client transcribes speech through a NeMo-Speech.cpp server. Other
+// [genai.Provider] methods return [base.ErrNotSupported].
 type Client struct {
 	base.NotImplemented
 
-	client *http.Client
-	remote string
-	model  Model
-	lang   languageMapper
+	srv   *speech.Server
+	model Model
+	lang  languageMapper
 }
 
 // New configures a NeMo-Speech.cpp server that loaded model.
@@ -90,89 +86,98 @@ type Client struct {
 // client is required and can supply authentication through its transport.
 // remote is the server's base URL, including any path prefix. The server
 // serves its loaded model; model selects the language mapping and whether
-// ConnectRealtime is available.
+// [Client.ConnectRealtime] is available.
 func New(client *http.Client, remote string, model Model) (*Client, error) {
-	if err := validateHTTP(client, remote); err != nil {
-		return nil, err
+	srv, err := speech.NewServer(client, remote)
+	if err != nil {
+		return nil, fmt.Errorf("NeMo-Speech: %w", err)
 	}
-	r := &Client{client: client, remote: strings.TrimRight(remote, "/"), model: model}
+	r := &Client{srv: srv, model: model}
 	switch langs := model.Languages(); {
 	case langs == nil:
 		return nil, fmt.Errorf("unsupported NeMo-Speech model %q", model)
 	case model == NemotronASR:
-		r.lang = localeLanguages(nemotronLocales...)
+		r.lang = localeLanguages(langs, nemotronLocales...)
 	default:
 		r.lang = detectedLanguages(langs...)
 	}
 	return r, nil
 }
 
-// ConnectRealtime implements [genai.Provider]. It requires
-// [genai.RealtimeOptionTranscription] and transcribes one utterance of 8 to
-// 96 kHz PCM; RealtimeOptionAudio.InputFormat defaults to 16 kHz.
-// RealtimeOptionAudio.InputLanguage goes through the model's language mapping,
-// and a language the model does not support is [base.ErrNotSupported].
-// Nemotron and Parakeet CTC stream over the server's realtime WebSocket.
-// [ParakeetTDT] cannot stream: its session buffers up to 10 minutes of audio
-// and posts it to the batch endpoint at Commit, so it yields no drafts.
-func (a *Client) ConnectRealtime(ctx context.Context, opts ...genai.RealtimeOption) (genai.RealtimeSession, error) {
-	transcription := false
-	format := genai.AudioFormat{SampleRate: 16000}
-	lang := language.Und
-	var unsupported []string
-	for _, opt := range opts {
-		if opt == nil {
-			return nil, errors.New("realtime option must not be nil")
-		}
-		if err := opt.Validate(); err != nil {
-			return nil, fmt.Errorf("realtime option %T: %w", opt, err)
-		}
-		switch o := opt.(type) {
-		case genai.RealtimeOptionTranscription:
-			transcription = true
-		case *genai.RealtimeOptionAudio:
-			if o.Voice != "" {
-				unsupported = append(unsupported, "voice")
-			}
-			if o.OutputTranscription {
-				unsupported = append(unsupported, "output transcription")
-			}
-			if o.InputFormat.SampleRate != 0 {
-				format = o.InputFormat
-			}
-			if o.InputLanguage != "" {
-				// Validate parsed it.
-				lang = language.MustParse(o.InputLanguage)
-			}
-		case genai.RealtimeTurnDetection:
-			if o == genai.RealtimeTurnServer {
-				unsupported = append(unsupported, "server turn detection")
-			}
-		default:
-			unsupported = append(unsupported, fmt.Sprintf("%T", opt))
-		}
-	}
-	if !transcription {
-		unsupported = append(unsupported, "conversation")
-	}
-	// The server's accepted input range.
-	if format.SampleRate < 8000 || format.SampleRate > 96000 {
-		unsupported = append(unsupported, fmt.Sprintf("input sample rate %d Hz", format.SampleRate))
-	}
-	if len(unsupported) != 0 {
-		return nil, fmt.Errorf("NeMo-Speech realtime: %w", &base.ErrNotSupported{Options: unsupported})
+// Transcribe returns the trimmed transcript of audio, one complete file of at
+// most 128 MiB in audio.Src, uploaded from its current offset under the
+// document's filename. The engine rejects a format it cannot decode. A URL is
+// [base.ErrNotSupported], reported before any upload.
+//
+// NeMo-Speech.cpp's docs state that the upload is RIFF/WAVE, mono or stereo
+// PCM16 or float32 at 8 to 96 kHz. Measured on NeMo-Speech.cpp 0.3.0
+// (linux/arm64 CPU): a 10 s 16 kHz English WAV transcribed correctly with
+// each of [Models]; the filename does not matter, and with Parakeet TDT an
+// MP3 of the same clip transcribed identically, contradicting the WAV-only
+// docs.
+//
+// lang is the spoken language as a BCP 47 tag and goes through the model's
+// language mapping. Empty lets the model choose; a language the model does
+// not support is [base.ErrNotSupported], reported before any upload.
+func (a *Client) Transcribe(ctx context.Context, audio genai.Doc, lang string) (string, error) {
+	if err := speech.ValidateDoc(&audio); err != nil {
+		return "", fmt.Errorf("NeMo-Speech: %w", err)
 	}
 	code, err := a.lang(lang)
 	if err != nil {
+		return "", err
+	}
+	in := TranscriptionRequest{File: audio.Src, Filename: audio.GetFilename(), Language: code}
+	var out TranscriptionResponse
+	if err := a.TranscribeRaw(ctx, &in, &out); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out.Text), nil
+}
+
+// TranscribeRaw uploads in through POST /v1/audio/transcriptions and stores
+// the untrimmed transcript in out. It streams in.File from its current offset.
+func (a *Client) TranscribeRaw(ctx context.Context, in *TranscriptionRequest, out *TranscriptionResponse) error {
+	if in == nil || out == nil {
+		return errors.New("NeMo-Speech transcription request and response are required")
+	}
+	if err := in.Validate(); err != nil {
+		return fmt.Errorf("NeMo-Speech: %w", err)
+	}
+	text, err := a.srv.Transcribe(ctx, in.File, in.Filename, in.Language)
+	if err != nil {
+		return fmt.Errorf("NeMo-Speech: %w", err)
+	}
+	out.Text = text
+	return nil
+}
+
+// ConnectRealtime implements [genai.Provider] for the streaming models; it
+// returns [base.ErrNotSupported] for [ParakeetTDT]. It requires
+// [genai.RealtimeOptionTranscription] and streams one utterance of 8 to
+// 96 kHz PCM over the server's realtime WebSocket, yielding interim and
+// segment transcripts as the server decodes; [genai.RealtimeOptionAudio]
+// InputFormat defaults to 16 kHz. InputLanguage goes through the model's
+// language mapping, and a language the model does not support is
+// [base.ErrNotSupported]. With [NemotronASR], a commit first sends 640 ms of
+// silence, without which the engine drops the end of speech.
+func (a *Client) ConnectRealtime(ctx context.Context, opts ...genai.RealtimeOption) (genai.RealtimeSession, error) {
+	if a.model == ParakeetTDT {
+		return nil, fmt.Errorf("NeMo-Speech %s cannot stream, use Transcribe: %w", a.model, &base.ErrNotSupported{Options: []string{"realtime"}})
+	}
+	o, err := parseOptions(opts)
+	if err != nil {
+		return nil, fmt.Errorf("NeMo-Speech realtime: %w", err)
+	}
+	code, err := a.lang(o.language)
+	if err != nil {
 		return nil, err
 	}
-	if a.model == ParakeetTDT {
-		rate := format.SampleRate
-		return batch.NewSession(rate, rate*2*600, func(ctx context.Context, pcm []byte) (string, error) {
-			return a.transcribe(ctx, pcm, rate, code)
-		}), nil
+	padding := 0
+	if a.model == NemotronASR {
+		padding = 2 * (o.sampleRate * commitPaddingMS / 1000)
 	}
-	return dialSession(ctx, a.client, a.remote, format, code)
+	return dialSession(ctx, a.srv, o.sampleRate, code, padding)
 }
 
 // Name implements [genai.Provider].
@@ -186,129 +191,45 @@ func (a *Client) OutputModalities() genai.Modalities { return genai.Modalities{g
 
 // Capabilities implements [genai.Provider].
 func (a *Client) Capabilities() genai.ProviderCapabilities {
-	return genai.ProviderCapabilities{Realtime: true}
+	return genai.ProviderCapabilities{Realtime: a.model != ParakeetTDT}
 }
 
 // Scoreboard implements [genai.Provider]. No smoke qualification exists.
 func (a *Client) Scoreboard() scoreboard.Score { return scoreboard.Score{} }
 
 // HTTPClient implements [genai.Provider].
-func (a *Client) HTTPClient() *http.Client { return a.client }
+func (a *Client) HTTPClient() *http.Client { return a.srv.Client }
 
 // Close implements [genai.Provider]. The client owns no resources.
 func (a *Client) Close() error { return nil }
 
-// transcribe posts complete audio to the batch endpoint with the mapped
-// language code. Empty audio returns empty text without making a request.
-// Malformed responses and server failures return errors.
-func (a *Client) transcribe(ctx context.Context, pcm []byte, sampleRate int, code string) (string, error) {
-	if len(pcm) == 0 {
-		return "", nil
-	}
-	wav := pcmWAV(pcm, sampleRate)
-	// An empty model field selects the loaded model; Model is an index
-	// alias, not the served model id.
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	file, err := form.CreateFormFile("file", "speech.wav")
-	if err != nil {
-		return "", err
-	}
-	if _, err := file.Write(wav); err != nil {
-		return "", err
-	}
-	if code != "" {
-		if err := form.WriteField("language", code); err != nil {
-			return "", err
-		}
-	}
-	if err := form.WriteField("response_format", "json"); err != nil {
-		return "", err
-	}
-	if err := form.Close(); err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.remote+"/v1/audio/transcriptions", &body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", form.FormDataContentType())
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("transcribe audio: %w", err)
-	}
-	defer closeResponse(ctx, resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return "", statusError(resp)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil {
-		return "", fmt.Errorf("read transcription: %w", err)
-	}
-	if len(data) > 1<<20 {
-		return "", errors.New("transcription response exceeds 1 MiB")
-	}
-	var result struct {
-		Text  *string `json:"text"`
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(data, &result); err != nil {
-		return "", fmt.Errorf("decode transcription: %w", err)
-	}
-	if result.Error != nil {
-		return "", fmt.Errorf("transcription server error: %s", result.Error.Message)
-	}
-	if result.Text == nil {
-		return "", errors.New("transcription response has no text")
-	}
-	return strings.TrimSpace(*result.Text), nil
+// TranscriptionRequest is a NeMo-Speech.cpp transcription upload.
+type TranscriptionRequest struct {
+	// File is the RIFF/WAVE audio file, at most 128 MiB from its current
+	// offset.
+	File io.ReadSeeker
+	// Filename names the upload.
+	Filename string
+	// Language is the request's language code, such as a Nemotron locale;
+	// empty uses the model default.
+	Language string
 }
 
-func validateHTTP(client *http.Client, remote string) error {
-	if client == nil {
-		return errors.New("NeMo-Speech HTTP client is required")
-	}
-	u, err := url.Parse(remote)
-	if err != nil {
-		return fmt.Errorf("parse speech server URL: %w", err)
-	}
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("NeMo-Speech server must be an HTTP base URL without credentials, query or fragment")
+// Validate checks the required fields.
+func (r *TranscriptionRequest) Validate() error {
+	switch {
+	case r.File == nil:
+		return errors.New("transcription file is required")
+	case r.Filename == "":
+		return errors.New("transcription filename is required")
 	}
 	return nil
 }
 
-func closeResponse(ctx context.Context, body io.Closer) {
-	if err := body.Close(); err != nil {
-		slog.WarnContext(ctx, "speech: close HTTP response", "err", err)
-	}
-}
-
-func statusError(resp *http.Response) error {
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return errors.Join(fmt.Errorf("audio server HTTP %s: %s", resp.Status, strings.TrimSpace(string(data))), err)
-}
-
-func pcmWAV(pcm []byte, sampleRate int) []byte {
-	// ConnectRealtime bounds the rate to 96 kHz and the audio to 10 minutes of
-	// whole samples, which fit the WAV header's 32-bit fields.
-	out := make([]byte, 44+len(pcm))
-	copy(out, "RIFF")
-	binary.LittleEndian.PutUint32(out[4:], uint32(36+len(pcm)))
-	copy(out[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(out[16:], 16)
-	binary.LittleEndian.PutUint16(out[20:], 1)
-	binary.LittleEndian.PutUint16(out[22:], 1)
-	binary.LittleEndian.PutUint32(out[24:], uint32(sampleRate))
-	binary.LittleEndian.PutUint32(out[28:], uint32(sampleRate*2))
-	binary.LittleEndian.PutUint16(out[32:], 2)
-	binary.LittleEndian.PutUint16(out[34:], 16)
-	copy(out[36:], "data")
-	binary.LittleEndian.PutUint32(out[40:], uint32(len(pcm)))
-	copy(out[44:], pcm)
-	return out
+// TranscriptionResponse is the transcript of the server's json response
+// format.
+type TranscriptionResponse struct {
+	Text string
 }
 
 var _ genai.Provider = (*Client)(nil)

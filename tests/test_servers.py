@@ -5,11 +5,11 @@
 
 """Offline HTTP protocol regressions; model libraries are replaced at import."""
 
+import contextlib
 import http.server
 import importlib
 import io
 import json
-import os
 import sys
 import threading
 import types
@@ -26,7 +26,7 @@ def load_runtime(name):
         float16="float16",
         float32="float32",
     )
-    dependencies = {lib: types.ModuleType(lib) for lib in ("diffusers", "huggingface_hub", "segmoe", "transformers")}
+    dependencies = {lib: types.ModuleType(lib) for lib in ("diffusers", "huggingface_hub", "transformers")}
     dependencies["torch"] = torch
     with mock.patch.dict(sys.modules, dependencies):
         return importlib.import_module(name)
@@ -51,14 +51,41 @@ class ServerTests(unittest.TestCase):
         except urllib.error.HTTPError as err:
             return err
 
-    def test_llm_sync_stream_health_and_shutdown(self):
+    def test_readiness_line(self):
+        for name, loader in (("image_gen", "load_segmind_ssd_1b_lcm_lora"), ("llm", "load_model")):
+            with self.subTest(module=name):
+                module = load_runtime(name)
+                httpd = mock.Mock(server_address=("127.0.0.1", 8765))
+                output = io.StringIO()
+                with (
+                    mock.patch.object(sys, "argv", [name + ".py"]),
+                    mock.patch.object(module, loader),
+                    mock.patch.object(module.http.server, "HTTPServer", return_value=httpd) as server,
+                    mock.patch.object(module.threading, "Thread") as thread,
+                    contextlib.redirect_stdout(output),
+                ):
+                    self.assertEqual(module.main(), 0)
+                server.assert_called_once_with(("127.0.0.1", 0), module.Handler)
+                thread.assert_called_once_with(target=module.exit_on_stdin_eof, daemon=True)
+                self.assertEqual(output.getvalue(), '{"url": "http://127.0.0.1:8765"}\n')
+                httpd.serve_forever.assert_called_once_with()
+                httpd.server_close.assert_called_once_with()
+
+    def test_exit_on_stdin_eof(self):
+        for name in ("image_gen", "llm"):
+            with self.subTest(module=name):
+                module = load_runtime(name)
+                stdin = mock.Mock(buffer=io.BytesIO(b"ignored"))
+                with mock.patch.object(sys, "stdin", stdin), mock.patch.object(module.os, "_exit") as exit_:
+                    module.exit_on_stdin_eof()
+                self.assertEqual(stdin.buffer.tell(), 7)
+                exit_.assert_called_once_with(0)
+
+    def test_llm_sync_stream_and_shutdown(self):
         module = load_runtime("llm")
         pipeline = mock.Mock(return_value=[{"generated_text": "Hello"}])
         with mock.patch.object(module.Handler, "_pipe", pipeline):
             root = self.start(module)
-            with self.request(root + "/health") as response:
-                self.assertEqual(json.load(response), {"status": "ok", "pid": os.getpid()})
-            self.assertEqual(pipeline.call_count, 0)
             for stream in (False, True):
                 body = json.dumps({"messages": [{"role": "user", "content": "Hi"}], "stream": stream}).encode()
                 with self.request(root + "/v1/chat/completions", body) as response:
@@ -144,14 +171,13 @@ class ServerTests(unittest.TestCase):
             body = b'{"messages":[{"role":"user","content":"Hi"}]}'
             with self.request(root + "/v1/chat/completions", body) as response:
                 self.assertEqual(response.status, 500)
-            with self.request(root + "/health") as response:
+            pipeline.side_effect = None
+            with self.request(root + "/v1/chat/completions", body) as response:
                 self.assertEqual(response.status, 200)
 
-    def test_image_health_validation_and_model_failure(self):
+    def test_image_validation_and_model_failure(self):
         module = load_runtime("image_gen")
         root = self.start(module)
-        with self.request(root + "/health") as response:
-            self.assertEqual(json.load(response)["pid"], os.getpid())
         for body in (b"{", b"[]", b"{}", b"\xff", b'{"content":"\xff"}', b'{"message":"image","steps":-1,"seed":1}'):
             with self.request(root + "/api/generate", body) as response:
                 self.assertEqual(response.status, 400)
@@ -161,8 +187,6 @@ class ServerTests(unittest.TestCase):
         with mock.patch.object(module.Handler, "gen_image", side_effect=RuntimeError("model failure")):
             with self.request(root + "/api/generate", b'{"message":"image","steps":1,"seed":1}') as response:
                 self.assertEqual(response.status, 500)
-        with self.request(root + "/health") as response:
-            self.assertEqual(response.status, 200)
         image = mock.Mock()
         image.save.side_effect = lambda output, **kwargs: (
             output.write(b"png") if isinstance(output, io.BytesIO) else None

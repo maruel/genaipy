@@ -2,8 +2,7 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
-// Offline tests of the embedded worker behind the vosk client, with a fake
-// native recognizer.
+// Worker tests with a fake native recognizer, and recorded real transcriptions.
 
 package vosksrv
 
@@ -11,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -19,9 +19,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/maruel/genai"
+	"github.com/maruel/genai/scoreboard"
+	"github.com/maruel/genai/smoke"
+	"github.com/maruel/genaipy/internal/recordtest"
 	"github.com/maruel/genaipy/providers/vosk"
 )
 
@@ -56,7 +60,7 @@ func TestServer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "vosk.py"), []byte(fakeVosk), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := start(t.Context(), func(ctx context.Context) *exec.Cmd {
+	s, err := start(t.Context(), slog.New(slog.DiscardHandler), func(ctx context.Context) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "python3", "-u", "-c", script, "--model", "model-dir")
 		cmd.Env = append(os.Environ(), "PYTHONPATH="+dir)
 		return cmd
@@ -135,5 +139,86 @@ func TestDigests(t *testing.T) {
 	t.Parallel()
 	if got := slices.Sorted(maps.Keys(digests)); !slices.Equal(got, vosk.Models) {
 		t.Errorf("digests cover %q, want %q", got, vosk.Models)
+	}
+}
+
+// TestClient streams genai's spoken "orange" to the English model in two
+// sessions on one server. It replays recordings unless RECORD starts the real
+// worker.
+func TestClient(t *testing.T) { //nolint:tparallel // The sessions run in turn on one recognizer.
+	t.Parallel()
+	records := recordtest.New(t)
+	raw, err := scoreboard.TestdataFiles.ReadFile("testdata/audio.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm, rate, err := smoke.DecodePCM16WAV(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rate != 16000 {
+		t.Fatalf("fixture rate %d Hz, want 16000", rate)
+	}
+	remote := recordtest.ReplayURL
+	if recordtest.Recording() {
+		s, err := New(t.Context(), slog.New(slog.NewTextHandler(t.Output(), nil)), vosk.English)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := s.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		remote = s.URL()
+	}
+	for _, name := range []string{"first", "second"} { //nolint:paralleltest // The sessions run in turn on one recognizer.
+		t.Run(name, func(t *testing.T) {
+			c, err := vosk.New(http.DefaultClient, records.RecordWebSocket(t, remote), vosk.English)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := r.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			// 20 ms messages, as a microphone sends them, while the results
+			// arrive. A failed Receive cancels the sender.
+			ctx, cancel := context.WithCancel(t.Context())
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				for p := range slices.Chunk(pcm, 640) {
+					if err := r.Send(ctx, genai.RealtimeInputContent{Audio: p}); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+				if err := r.Send(ctx, genai.RealtimeInputContent{Commit: true}); err != nil {
+					t.Error(err)
+				}
+			})
+			text := ""
+			for e, err := range r.Receive(t.Context()) {
+				if err != nil {
+					if !errors.Is(err, io.EOF) {
+						t.Error(err)
+					}
+					break
+				}
+				if e.Kind == genai.RealtimeEventTranscriptInput && e.Content.Final {
+					text = e.Content.Text
+				}
+			}
+			cancel()
+			wg.Wait()
+			if !strings.Contains(strings.ToLower(text), "orange") {
+				t.Errorf("got %q, want orange", text)
+			}
+		})
 	}
 }

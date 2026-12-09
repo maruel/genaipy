@@ -14,6 +14,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -46,9 +47,10 @@ type Server struct {
 }
 
 // New starts a worker serving model, installing the pinned uv and vosk and
-// downloading the model when needed. ctx owns the worker lifetime; call Close
-// when finished.
-func New(ctx context.Context, model vosk.Model) (*Server, error) {
+// downloading the model when needed. ctx owns the worker lifetime; logger,
+// required, records downloads and worker output. Call [Server.Close] when
+// finished.
+func New(ctx context.Context, logger *slog.Logger, model vosk.Model) (*Server, error) {
 	digest, ok := digests[model]
 	if !ok {
 		return nil, fmt.Errorf("unsupported Vosk model %q", model)
@@ -58,16 +60,16 @@ func New(ctx context.Context, model vosk.Model) (*Server, error) {
 		return nil, fmt.Errorf("get user cache dir: %w", err)
 	}
 	name := string(model)
-	conf, err := release.Install(ctx, http.DefaultClient, "https://alphacephei.com/vosk/models/"+name+".zip", digest, name, filepath.Join(cache, "genaipy", "vosk", name), "conf/model.conf")
+	conf, err := release.Install(ctx, logger, http.DefaultClient, "https://alphacephei.com/vosk/models/"+name+".zip", digest, name, filepath.Join(cache, "genaipy", "vosk", name), "conf/model.conf")
 	if err != nil {
 		return nil, fmt.Errorf("vosk model %s: %w", name, err)
 	}
 	dir := filepath.Dir(filepath.Dir(conf))
-	uvExe, err := uv.Install(ctx)
+	uvExe, err := uv.Install(ctx, logger)
 	if err != nil {
 		return nil, err
 	}
-	return start(ctx, func(ctx context.Context) *exec.Cmd {
+	return start(ctx, logger, func(ctx context.Context) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, uvExe, "run", "--isolated", "--no-project", "--python", "3.12", "--with", "vosk=="+Version, "python", "-u", "-c", script, "--model", dir)
 		// UTF-8 mode makes open() and stdio default to UTF-8 instead of the
 		// Windows ANSI code page.
@@ -76,8 +78,8 @@ func New(ctx context.Context, model vosk.Model) (*Server, error) {
 	})
 }
 
-func start(ctx context.Context, newCmd func(context.Context) *exec.Cmd) (*Server, error) {
-	p, u, err := worker.Start(ctx, "vosk", newCmd, func([]byte) error { return nil })
+func start(ctx context.Context, logger *slog.Logger, newCmd func(context.Context) *exec.Cmd) (*Server, error) {
+	p, u, err := worker.Start(ctx, logger, "vosk", newCmd, func([]byte) error { return nil })
 	if err != nil {
 		return nil, err
 	}

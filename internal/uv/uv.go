@@ -11,6 +11,7 @@ package uv
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,8 +24,9 @@ import (
 const Version = "0.13.8"
 
 // Install returns the uv executable, downloading the release build for this
-// platform into the user cache directory unless it is already there.
-func Install(ctx context.Context) (string, error) {
+// platform into the user cache directory unless it is already there. logger,
+// required, records the download.
+func Install(ctx context.Context, logger *slog.Logger) (string, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("get user cache dir: %w", err)
@@ -33,7 +35,7 @@ func Install(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	exe, err = release.Install(ctx, http.DefaultClient, u, "", root, filepath.Join(cache, "genaipy", "uv", Version), exe)
+	exe, err = release.Install(ctx, logger, http.DefaultClient, u, "", root, filepath.Join(cache, "genaipy", "uv", Version), exe)
 	if err != nil {
 		return "", fmt.Errorf("uv %s: %w", Version, err)
 	}

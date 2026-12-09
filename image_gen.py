@@ -3,7 +3,7 @@
 # Use of this source code is governed under the Apache License, Version 2.0
 # that can be found in the LICENSE file.
 
-"""Runs Stable Diffusion 3 Medium."""
+"""Runs Segmind SSD-1B with the LCM LoRA to generate images."""
 
 import argparse
 import base64
@@ -13,7 +13,6 @@ import io
 import json
 import logging
 import os
-import signal
 import sys
 import threading
 import time
@@ -74,16 +73,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # _width = 1344
     # _height = 768
 
-    def do_GET(self):
-        try:
-            if self.path == "/health":
-                self.on_health()
-            else:
-                self.send_error(404)
-        except Exception as e:
-            self.send_error(500)
-            print(str(e), file=sys.stderr)
-
     def do_POST(self):
         try:
             logging.info("Got request %s", self.path)
@@ -102,9 +91,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(json.dumps(data).encode("ascii"))
-
-    def on_health(self):
-        self.reply_json({"status": "ok", "pid": os.getpid()})
 
     def on_quit(self):
         try:
@@ -157,9 +143,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "image": base64.b64encode(d.getvalue()).decode(),
         }
         self.reply_json(resp)
-        name = datetime.datetime.now().strftime("%Y-%m-%dT%H-%M-%S") + ".png"
-        logging.info(f"Generated image for {prompt} in {time.time() - start:.1f}s; saving as {name}")
-        img.save(name)
+        logging.info(f"Generated image for {prompt} in {time.time() - start:.1f}s")
 
     @classmethod
     def gen_image(cls, prompt, steps, seed):
@@ -177,20 +161,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return img
 
 
-def main():
-    parser = argparse.ArgumentParser(description=sys.modules[__name__].__doc__, allow_abbrev=False)
+def exit_on_stdin_eof() -> None:
+    # EOF ends the server even if only the uv launcher is killed.
+    sys.stdin.buffer.read()
+    os._exit(0)
+
+
+def serve(httpd: http.server.HTTPServer, control) -> None:
+    """Writes the readiness line to control and serves until stdin closes."""
+    host, port = httpd.server_address[:2]
+    threading.Thread(target=exit_on_stdin_eof, daemon=True).start()
+    control.write(json.dumps({"url": f"http://{host}:{port}"}) + "\n")
+    control.flush()
+    logging.info("Started server on %s:%d", host, port)
+    try:
+        httpd.serve_forever()
+    finally:
+        httpd.server_close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
         "--token",
-        help="Token to fetch from Hugging Face. Create a read token at htps://huggingface.co/settings/tokens",
+        help="Token to fetch from Hugging Face. Create a read token at https://huggingface.co/settings/tokens",
     )
-    parser.add_argument(
-        "--host",
-        default="localhost",
-        help="Host to listen to. Use 0.0.0.0 to listen on all IPs",
-    )
-    parser.add_argument("--port", default=8032, type=int)
-    parser.add_argument("--prompt", help="Run once and exit")
+    parser.add_argument("--host", default="127.0.0.1", help="Address to listen on. Use 0.0.0.0 to listen on all IPs")
+    parser.add_argument("--port", default=0, type=int, help="Port to listen on; 0 selects a free port")
+    parser.add_argument("--prompt", help="Generate one image into the current directory and exit")
     args = parser.parse_args()
+    # Stdout carries only the readiness line; libraries may print.
+    control = sys.stdout
+    sys.stdout = sys.stderr
     logging.basicConfig(level=logging.INFO)
 
     if args.token:
@@ -210,25 +212,7 @@ def main():
         img.save(name)
         return 0
 
-    httpd = http.server.HTTPServer((args.host, args.port), Handler)
-    logging.info(f"Started server on port {args.host}:{args.port}")
-
-    def handle(signum, frame):
-        # It tried various way to quick cleanly but it's just a pain.
-        # TODO: Figure out how to do it the right way.
-        logging.info("Got signal")
-        # httpd.server_close()
-        # logging.info("Did server_close")
-        sys.exit(0)
-
-    signal.signal(signal.SIGINT, handle)
-    signal.signal(signal.SIGTERM, handle)
-
-    try:
-        httpd.serve_forever()
-    finally:
-        httpd.server_close()
-    logging.info("quitting (this never runs)")
+    serve(http.server.HTTPServer((args.host, args.port), Handler), control)
     return 0
 
 

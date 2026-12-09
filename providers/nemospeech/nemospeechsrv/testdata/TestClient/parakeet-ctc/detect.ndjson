@@ -1,0 +1,15 @@
+{"dir":"=","status":101}
+{"dir":"<","msg":"{\"event_id\":\"event_4\",\"session\":{\"input_audio_format\":\"pcm16\",\"model\":\".parakeet-ctc-1.1b.q8_0.gguf\",\"sample_rate\":16000},\"type\":\"session.created\"}"}
+{"dir":">","msg":"{\"type\":\"session.update\",\"session\":{\"sample_rate\":16000}}\n"}
+{"dir":"<","msg":"{\"event_id\":\"event_5\",\"session\":{\"sample_rate\":16000},\"type\":\"session.updated\"}"}
+{"dir":">","type":"binary","data":"AAA="}
+{"dir":">","type":"binary","data":"AAA="}
+{"dir":">","type":"binary","data":"AAA="}
+{"dir":">","type":"binary","data":"AAA="}
+{"dir":">","type":"binary","data":"AAA="}
+{"dir":">","type":"binary","data":"AAA="}
+{"dir":">","type":"binary","data":"AAA="}
+{"dir":">","type":"binary","data":"AAA="}
+{"dir":">","msg":"{\"type\":\"input_audio_buffer.commit\"}\n"}
+{"dir":"<","msg":"{\"audio_processed\":0.74000000953674316,\"event_id\":\"event_6\",\"transcript\":\"orange\",\"type\":\"conversation.item.input_audio_transcription.completed\"}"}
+{"dir":"<","msg":"{\"event_id\":\"event_7\",\"type\":\"input_audio_buffer.committed\"}"}

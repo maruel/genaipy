@@ -60,9 +60,10 @@ type Server struct {
 
 // New starts the worker, installing the pinned uv and its pinned Python
 // package if needed. Startup downloads the model at its [kittentts.Revision]
-// when it is absent from the cache. ctx owns the worker lifetime; call Close when
+// when it is absent from the cache. ctx owns the worker lifetime; logger,
+// required, records installs and worker output. Call [Server.Close] when
 // finished.
-func New(ctx context.Context, cfg Config) (*Server, error) {
+func New(ctx context.Context, logger *slog.Logger, cfg Config) (*Server, error) {
 	cfg, revision, err := normalizeConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -70,26 +71,21 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err := os.MkdirAll(cfg.CacheDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create KittenTTS cache dir: %w", err)
 	}
-	uvExe, err := uv.Install(ctx)
+	uvExe, err := uv.Install(ctx, logger)
 	if err != nil {
 		return nil, err
 	}
-	return start(ctx, cfg, func(ctx context.Context) *exec.Cmd { return command(ctx, uvExe, cfg, revision) })
+	return start(ctx, logger, cfg, func(ctx context.Context) *exec.Cmd { return command(ctx, uvExe, cfg, revision) })
 }
 
 // start waits for the worker to load every voice kittentts.Voices lists.
-func start(ctx context.Context, cfg Config, newCmd func(context.Context) *exec.Cmd) (*Server, error) {
+func start(ctx context.Context, logger *slog.Logger, cfg Config, newCmd func(context.Context) *exec.Cmd) (*Server, error) {
 	want, err := kittentts.Voices(cfg.Model)
 	if err != nil {
 		return nil, err
 	}
-	p, u, err := worker.Start(ctx, "kittentts", newCmd, func(line []byte) error {
-		var r struct {
-			Kind       string   `json:"kind"`
-			Error      string   `json:"error"`
-			SampleRate int      `json:"sample_rate"`
-			Voices     []string `json:"voices"`
-		}
+	p, u, err := worker.Start(ctx, logger, "kittentts", newCmd, func(line []byte) error {
+		var r readyLine
 		if err := json.Unmarshal(line, &r); err != nil {
 			return err
 		}
@@ -107,7 +103,7 @@ func start(ctx context.Context, cfg Config, newCmd func(context.Context) *exec.C
 				return fmt.Errorf("%s has no voice %s", cfg.Model, v.Name)
 			}
 		}
-		slog.InfoContext(ctx, "kittentts: ready", "model", cfg.Model, "voices", r.Voices)
+		logger.InfoContext(ctx, "kittentts: ready", "model", cfg.Model, "voices", r.Voices)
 		return nil
 	})
 	if err != nil {
@@ -127,6 +123,14 @@ func (s *Server) Done() <-chan struct{} { return s.p.Done() }
 
 // Err implements [genai.Server].
 func (s *Server) Err() error { return s.p.Err() }
+
+// readyLine is the worker's readiness line.
+type readyLine struct {
+	Kind       string   `json:"kind"`
+	Error      string   `json:"error"`
+	SampleRate int      `json:"sample_rate"`
+	Voices     []string `json:"voices"`
+}
 
 func command(ctx context.Context, uvExe string, cfg Config, revision string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, uvExe, "run", "--isolated", "--python", pythonVersion, "--with", kittenTTSPackage, "--with", spacyEnglishPackage, "python", "-u", "-c", script, "--cache-dir", cfg.CacheDir, "--model", cfg.Model, "--revision", revision)

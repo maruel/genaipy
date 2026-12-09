@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -35,7 +36,7 @@ func TestServer(t *testing.T) {
 	}
 	t.Run("ready", func(t *testing.T) {
 		t.Parallel()
-		s, err := start(t.Context(), cfg, helper("ready"))
+		s, err := start(t.Context(), slog.New(slog.DiscardHandler), cfg, helper("ready"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +63,7 @@ func TestServer(t *testing.T) {
 	t.Run("readiness", func(t *testing.T) {
 		t.Parallel()
 		for mode, want := range map[string]string{"startup-error": "missing model", "bad-rate": "sample rate", "bad-kind": "kind", "missing-voice": "KittenML/kitten-tts-2 has no voice AirportAnnouncer"} {
-			if _, err := start(t.Context(), cfg, helper(mode)); err == nil || !strings.Contains(err.Error(), want) {
+			if _, err := start(t.Context(), slog.New(slog.DiscardHandler), cfg, helper(mode)); err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: %v", mode, err)
 			}
 		}

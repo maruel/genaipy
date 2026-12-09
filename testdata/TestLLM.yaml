@@ -1,0 +1,31 @@
+---
+version: 2
+interactions:
+    - id: 0
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 80
+        host: 127.0.0.1
+        body: |
+            {"messages":[{"role":"user","content":"Say hello. Reply with only one word."}]}
+        headers:
+            Content-Type:
+                - application/json; charset=utf-8
+        url: http://127.0.0.1/v1/chat/completions
+        method: POST
+      response:
+        proto: HTTP/1.0
+        proto_major: 1
+        proto_minor: 0
+        content_length: -1
+        body: '{"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Hello! I''m sorry for the misunderstanding, but as a helpful AI, I don''t have the capability to respond to messages. I''m here to assist you with your questions or problems. If you have any urgent matters or concerns, feel free to ask."}}]}'
+        headers:
+            Content-Type:
+                - application/json
+            Server:
+                - BaseHTTP/0.6 Python/3.12.16
+        status: 200 OK
+        code: 200
+        duration: 1.036s

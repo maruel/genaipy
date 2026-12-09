@@ -2,13 +2,12 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
-// Tests for NeMo-Speech.cpp transcription requests, realtime sessions and language support.
+// Tests for NeMo-Speech.cpp transcription uploads, realtime sessions and language support.
 
 package nemospeech
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,7 +24,6 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
-	"golang.org/x/text/language"
 )
 
 func TestClient(t *testing.T) {
@@ -47,7 +45,7 @@ func TestClient(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := a.lang(language.MustParse(tc.lang)); err != nil || got != tc.want {
+			if got, err := a.lang(tc.lang); err != nil || got != tc.want {
 				t.Errorf("%s %s = %q, %v; want %q", tc.model, tc.lang, got, err, tc.want)
 			}
 		}
@@ -67,69 +65,67 @@ func TestClient(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = a.ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{}, &genai.RealtimeOptionAudio{InputLanguage: tc.lang})
-			if !errors.As(err, new(*base.ErrNotSupported)) {
+			// The unreachable server proves the language fails before any upload.
+			if _, err = a.Transcribe(t.Context(), wav(), tc.lang); !errors.As(err, new(*base.ErrNotSupported)) {
 				t.Errorf("%s %s: error = %v", tc.model, tc.lang, err)
 			}
 		}
 	})
-	t.Run("Parakeet TDT", func(t *testing.T) {
+	t.Run("Capabilities", func(t *testing.T) {
 		t.Parallel()
-		t.Run("request", func(t *testing.T) {
+		for _, m := range Models {
+			if rt := realtimeRecognizer(t, "http://127.0.0.1:1", m).Capabilities().Realtime; rt == (m == ParakeetTDT) {
+				t.Errorf("%s realtime capability = %t", m, rt)
+			}
+		}
+	})
+	t.Run("Transcribe", func(t *testing.T) {
+		t.Parallel()
+		t.Run("valid", func(t *testing.T) {
 			t.Parallel()
-			var got map[string]string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/audio/transcriptions" || r.Method != http.MethodPost {
-					t.Errorf("request = %s %s", r.Method, r.URL.Path)
-				}
-				got = readForm(t, w, r)
-				_, _ = io.WriteString(w, `{"text":"  turn left  "}`)
-			}))
-			t.Cleanup(srv.Close)
-			text, err := transcribeTDT(t, srv, []byte{1, 0, 2, 0}, &genai.RealtimeOptionAudio{InputFormat: genai.AudioFormat{SampleRate: 22050}, InputLanguage: "fr"})
-			if err != nil || text != "turn left" {
-				t.Fatalf("transcribe = %q, %v", text, err)
-			}
-			if wav := got["file"]; len(wav) < 44 || wav[:4] != "RIFF" || binary.LittleEndian.Uint32([]byte(wav)[24:]) != 22050 {
-				t.Errorf("WAV = %q", wav)
-			}
-			delete(got, "file")
-			if !maps.Equal(got, map[string]string{"response_format": "json"}) {
-				t.Errorf("fields = %v", got)
-			}
-		})
-		t.Run("empty", func(t *testing.T) {
-			t.Parallel()
-			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("request for empty audio") }))
-			t.Cleanup(srv.Close)
-			if text, err := transcribeTDT(t, srv, nil); err != nil || text != "" {
-				t.Fatalf("empty = %q, %v", text, err)
-			}
-		})
-		for _, tc := range []struct {
-			name   string
-			status int
-			body   string
-			want   string
-		}{
-			{"malformed", 200, "not JSON", "decode"},
-			{"HTTP error", 500, "failed", "HTTP 500"},
-			{"missing text", 200, `{}`, "no text"},
-			{"in-band error", 200, `{"error":{"message":"model failed"}}`, "model failed"},
-			{"oversized", 200, `{"text":"` + strings.Repeat("x", 1<<20) + `"}`, "exceeds"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					w.WriteHeader(tc.status)
-					_, _ = io.WriteString(w, tc.body)
+			for _, tc := range []struct {
+				model Model
+				lang  string
+				want  map[string]string
+			}{
+				{NemotronASR, "fr-CA", map[string]string{"file": "RIFF", "language": "fr-CA", "response_format": "json"}},
+			} {
+				var got map[string]string
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != "/v1/audio/transcriptions" || r.Method != http.MethodPost {
+						t.Errorf("request = %s %s", r.Method, r.URL.Path)
+					}
+					got = readForm(t, w, r)
+					_, _ = io.WriteString(w, `{"text":"  turn left  "}`)
 				}))
 				t.Cleanup(srv.Close)
-				if _, err := transcribeTDT(t, srv, []byte{0, 0}); err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Fatalf("error = %v, want %s", err, tc.want)
+				a, err := New(srv.Client(), srv.URL, tc.model)
+				if err != nil {
+					t.Fatal(err)
 				}
-			})
-		}
+				if text, err := a.Transcribe(t.Context(), wav(), tc.lang); err != nil || text != "turn left" {
+					t.Fatalf("%s %q: Transcribe = %q, %v", tc.model, tc.lang, text, err)
+				}
+				if !maps.Equal(got, tc.want) {
+					t.Errorf("%s %q: fields = %v, want %v", tc.model, tc.lang, got, tc.want)
+				}
+			}
+		})
+		t.Run("error", func(t *testing.T) {
+			t.Parallel()
+			a := realtimeRecognizer(t, "http://127.0.0.1:1", ParakeetTDT)
+			if _, err := a.Transcribe(t.Context(), genai.Doc{URL: "https://example.com/a.wav"}, ""); !errors.As(err, new(*base.ErrNotSupported)) {
+				t.Errorf("URL: %v", err)
+			}
+			if _, err := a.Transcribe(t.Context(), genai.Doc{}, ""); err == nil || errors.As(err, new(*base.ErrNotSupported)) {
+				t.Errorf("empty document: %v", err)
+			}
+			for _, in := range []*TranscriptionRequest{nil, {Filename: "a.wav"}, {File: strings.NewReader("RIFF")}} {
+				if err := a.TranscribeRaw(t.Context(), in, &TranscriptionResponse{}); err == nil {
+					t.Errorf("%+v accepted", in)
+				}
+			}
+		})
 	})
 	t.Run("ConnectRealtime", func(t *testing.T) {
 		t.Parallel()
@@ -168,8 +164,8 @@ func TestClient(t *testing.T) {
 					{interim(" how")},
 				} {
 					send(t, s, genai.RealtimeInputContent{Audio: make([]byte, 320)})
-					if n := <-f.frames; n != 320 {
-						t.Errorf("frame = %d bytes, want 320", n)
+					if b := <-f.frames; len(b) != 320 {
+						t.Errorf("frame = %d bytes, want 320", len(b))
 					}
 					for _, w := range events {
 						if e, err := next(); err != nil || !reflect.DeepEqual(e, w) {
@@ -202,6 +198,16 @@ func TestClient(t *testing.T) {
 				send(t, s, genai.RealtimeInputContent{Commit: true})
 				if events := <-collect(t, s); !reflect.DeepEqual(events, []genai.RealtimeEvent{{Kind: genai.RealtimeEventTurnDone}}) {
 					t.Errorf("events = %+v", events)
+				}
+				// Nemotron's commit follows 640 ms of 48 kHz silence, which the
+				// recordings mask. The fake read it before answering the commit.
+				select {
+				case b := <-f.frames:
+					if len(b) != 61440 || slices.ContainsFunc(b, func(v byte) bool { return v != 0 }) {
+						t.Errorf("padding = %d bytes, want 61440 zero bytes", len(b))
+					}
+				default:
+					t.Error("no padding before the commit")
 				}
 			})
 		})
@@ -249,7 +255,11 @@ func TestClient(t *testing.T) {
 				}{
 					{"conversation", NemotronASR, nil},
 					{"sample rate", NemotronASR, []genai.RealtimeOption{genai.RealtimeOptionTranscription{}, &genai.RealtimeOptionAudio{InputFormat: genai.AudioFormat{SampleRate: 4000}}}},
+					{"high sample rate", NemotronASR, []genai.RealtimeOption{genai.RealtimeOptionTranscription{}, &genai.RealtimeOptionAudio{InputFormat: genai.AudioFormat{SampleRate: 192000}}}},
+					{"voice", NemotronASR, []genai.RealtimeOption{genai.RealtimeOptionTranscription{}, &genai.RealtimeOptionAudio{Voice: "v", OutputTranscription: true}}},
+					{"server turn detection", NemotronASR, []genai.RealtimeOption{genai.RealtimeOptionTranscription{}, genai.RealtimeTurnServer}},
 					{"instructions", NemotronASR, []genai.RealtimeOption{genai.RealtimeOptionTranscription{}, genai.RealtimeOptionInstructions("x")}},
+					{"batch model", ParakeetTDT, []genai.RealtimeOption{genai.RealtimeOptionTranscription{}}},
 				} {
 					if _, err := realtimeRecognizer(t, "http://127.0.0.1:1", tc.model).ConnectRealtime(t.Context(), tc.opts...); !errors.As(err, new(*base.ErrNotSupported)) {
 						t.Errorf("%s: error = %v", tc.name, err)
@@ -258,6 +268,11 @@ func TestClient(t *testing.T) {
 				_, err := realtimeRecognizer(t, "http://127.0.0.1:1", ParakeetCTC).ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{}, &genai.RealtimeOptionAudio{InputLanguage: "fr"})
 				if !errors.As(err, new(*base.ErrNotSupported)) {
 					t.Errorf("unsupported language: error = %v", err)
+				}
+				for _, opts := range [][]genai.RealtimeOption{{nil}, {&genai.RealtimeOptionAudio{InputLanguage: "not a tag!"}}} {
+					if _, err := realtimeRecognizer(t, "http://127.0.0.1:1", NemotronASR).ConnectRealtime(t.Context(), opts...); err == nil || errors.As(err, new(*base.ErrNotSupported)) {
+						t.Errorf("%+v: error = %v", opts, err)
+					}
 				}
 			})
 			t.Run("input", func(t *testing.T) {
@@ -291,7 +306,7 @@ func TestModel(t *testing.T) {
 			}
 			// Each declared language is one the session accepts.
 			for _, l := range langs {
-				if _, err := a.lang(language.MustParse(l)); err != nil {
+				if _, err := a.lang(l); err != nil {
 					t.Errorf("%s %s: %v", m, l, err)
 				}
 			}
@@ -354,12 +369,12 @@ type realtimeServer struct {
 	commit  []string
 
 	update chan map[string]any
-	frames chan int
+	frames chan []byte
 }
 
 func (f *realtimeServer) start(t *testing.T) string {
 	f.update = make(chan map[string]any, 1)
-	f.frames = make(chan int, 100)
+	f.frames = make(chan []byte, 100)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/audio/transcriptions/realtime" {
 			t.Errorf("path = %s", r.URL.Path)
@@ -372,6 +387,8 @@ func (f *realtimeServer) start(t *testing.T) string {
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
+		// Nemotron's commit padding exceeds the 32 KiB default above 25 kHz.
+		conn.SetReadLimit(1 << 20)
 		f.serve(r.Context(), conn)
 	}))
 	t.Cleanup(srv.Close)
@@ -401,7 +418,7 @@ func (f *realtimeServer) serve(ctx context.Context, conn *websocket.Conn) {
 		}
 		events := f.commit
 		if typ == websocket.MessageBinary {
-			f.frames <- len(data)
+			f.frames <- data
 			if i >= len(f.script) {
 				continue
 			}
@@ -490,29 +507,6 @@ func transcript(s string) genai.RealtimeEvent {
 	return genai.RealtimeEvent{Kind: genai.RealtimeEventTranscriptInput, Content: genai.RealtimeContent{Text: s}}
 }
 
-// transcribeTDT transcribes pcm in a Parakeet TDT session against srv.
-func transcribeTDT(t *testing.T, srv *httptest.Server, pcm []byte, opts ...genai.RealtimeOption) (string, error) {
-	a, err := New(srv.Client(), srv.URL, ParakeetTDT)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := connect(t, a, opts...)
-	send(t, s, genai.RealtimeInputContent{Audio: pcm, Commit: true})
-	text := ""
-	for e, err := range s.Receive(t.Context()) {
-		if err != nil {
-			return text, err
-		}
-		if e.Content.Final {
-			text = e.Content.Text
-		}
-		if e.Kind == genai.RealtimeEventTurnDone {
-			break
-		}
-	}
-	return text, nil
-}
-
 // readForm returns the multipart fields of a transcription request.
 func readForm(t *testing.T, w http.ResponseWriter, r *http.Request) map[string]string {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -538,4 +532,8 @@ func readForm(t *testing.T, w http.ResponseWriter, r *http.Request) map[string]s
 		}
 		fields[part.FormName()] = string(data)
 	}
+}
+
+func wav() genai.Doc {
+	return genai.Doc{Filename: "a.WAV", Src: strings.NewReader("RIFF")}
 }

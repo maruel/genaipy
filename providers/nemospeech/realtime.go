@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"iter"
 	"net"
-	"net/http"
 	"strings"
 	"sync"
 	"unicode"
@@ -22,23 +21,85 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
+	"github.com/maruel/genaipy/internal/speech"
 )
+
+// realtimeOptions are the transcription session settings of realtime
+// options.
+type realtimeOptions struct {
+	// sampleRate is the input rate, 16 kHz unless set.
+	sampleRate int
+	// language is the spoken language as a BCP 47 tag, empty unless set.
+	language string
+}
+
+// parseOptions validates opts for a transcription session. It requires
+// [genai.RealtimeOptionTranscription] and accepts [genai.RealtimeOptionAudio]
+// input settings from 8 to 96 kHz and client turn detection; anything else is
+// [base.ErrNotSupported].
+func parseOptions(opts []genai.RealtimeOption) (realtimeOptions, error) {
+	o := realtimeOptions{sampleRate: 16000}
+	isTranscription := false
+	var unsupported []string
+	for _, opt := range opts {
+		if opt == nil {
+			return realtimeOptions{}, errors.New("realtime option must not be nil")
+		}
+		if err := opt.Validate(); err != nil {
+			return realtimeOptions{}, fmt.Errorf("realtime option %T: %w", opt, err)
+		}
+		switch v := opt.(type) {
+		case genai.RealtimeOptionTranscription:
+			isTranscription = true
+		case *genai.RealtimeOptionAudio:
+			if v.Voice != "" {
+				unsupported = append(unsupported, "voice")
+			}
+			if v.OutputTranscription {
+				unsupported = append(unsupported, "output transcription")
+			}
+			if v.InputFormat.SampleRate != 0 {
+				o.sampleRate = v.InputFormat.SampleRate
+			}
+			o.language = v.InputLanguage
+		case genai.RealtimeTurnDetection:
+			if v == genai.RealtimeTurnServer {
+				unsupported = append(unsupported, "server turn detection")
+			}
+		default:
+			unsupported = append(unsupported, fmt.Sprintf("%T", opt))
+		}
+	}
+	if !isTranscription {
+		unsupported = append(unsupported, "conversation")
+	}
+	if o.sampleRate < 8000 || o.sampleRate > 96000 {
+		unsupported = append(unsupported, fmt.Sprintf("input sample rate %d Hz", o.sampleRate))
+	}
+	if len(unsupported) != 0 {
+		return realtimeOptions{}, &base.ErrNotSupported{Options: unsupported}
+	}
+	return o, nil
+}
 
 // realtimeEvent is a server event of NeMo-Speech.cpp's
 // /v1/audio/transcriptions/realtime protocol (docs/api.md, and the realtime
 // handler in server/http/http_server.cpp, in NVIDIA/NeMo-Speech.cpp v0.3.0).
 type realtimeEvent struct {
-	Type       string `json:"type"`
-	Delta      string `json:"delta"`
-	Transcript string `json:"transcript"`
-	Error      *struct {
-		Message string `json:"message"`
-		Code    string `json:"code"`
-	} `json:"error"`
+	Type       string         `json:"type"`
+	Delta      string         `json:"delta"`
+	Transcript string         `json:"transcript"`
+	Error      *realtimeError `json:"error"`
 }
 
 func (ev *realtimeEvent) err() error {
 	return fmt.Errorf("realtime transcription error %s: %s", ev.Error.Code, ev.Error.Message)
+}
+
+// realtimeError is the error of a realtime server event.
+type realtimeError struct {
+	Message string `json:"message"`
+	Code    string `json:"code"`
 }
 
 // session transcribes one utterance over NeMo-Speech.cpp's realtime
@@ -52,6 +113,8 @@ func (ev *realtimeEvent) err() error {
 type session struct {
 	conn *websocket.Conn
 	info genai.RealtimeSessionInfo
+	// padding is the bytes of silence Send writes before the commit.
+	padding int
 
 	// Receiver-owned, so a consumer that stops early and receives again loses
 	// nothing: text is the completed segments, partial the current segment's
@@ -61,28 +124,6 @@ type session struct {
 
 	mu        sync.Mutex
 	committed bool
-}
-
-// dialSession opens a session for format PCM in language code; an empty code
-// lets the model choose.
-func dialSession(ctx context.Context, client *http.Client, remote string, format genai.AudioFormat, code string) (*session, error) {
-	conn, _, err := websocket.Dial(ctx, remote+"/v1/audio/transcriptions/realtime", &websocket.DialOptions{HTTPClient: client}) //nolint:bodyclose // coder/websocket owns the response body.
-	if err != nil {
-		return nil, fmt.Errorf("open realtime transcription: %w", err)
-	}
-	// Each event carries at most a segment's transcript.
-	conn.SetReadLimit(1 << 20)
-	if err := startRealtime(ctx, conn, format.SampleRate, code); err != nil {
-		_ = conn.CloseNow()
-		return nil, err
-	}
-	info := genai.RealtimeSessionInfo{
-		InputFormat:     format,
-		InputModalities: []genai.Modality{genai.ModalityAudio},
-		TurnDetection:   genai.RealtimeTurnManual,
-		Capabilities:    genai.RealtimeCapabilities{AudioCommit: true},
-	}
-	return &session{conn: conn, info: info}, nil
 }
 
 // Info implements genai.RealtimeSession.
@@ -119,6 +160,11 @@ func (s *session) Send(ctx context.Context, in genai.RealtimeInput) error {
 		}
 	}
 	if v.Commit {
+		if s.padding != 0 {
+			if err := s.conn.Write(ctx, websocket.MessageBinary, make([]byte, s.padding)); err != nil {
+				return fmt.Errorf("send realtime audio: %w", err)
+			}
+		}
 		if err := wsjson.Write(ctx, s.conn, map[string]string{"type": "input_audio_buffer.commit"}); err != nil {
 			return fmt.Errorf("commit realtime audio: %w", err)
 		}
@@ -183,21 +229,56 @@ func (s *session) Receive(ctx context.Context) iter.Seq2[genai.RealtimeEvent, er
 	}
 }
 
+// commitPaddingMS is the silence, in milliseconds, that a [NemotronASR]
+// session sends before committing.
+//
+// NeMo-Speech.cpp 0.3.0 with nemotron-3.5 (streaming rnnt, left=56 center=1
+// right=1 encoder frames, step=160ms, per its log) drops the end of speech at
+// commit; the server calls stream->finish() (server/http/http_server.cpp).
+// Measured on linux/arm64 CPU with genai's 0.74 s spoken "orange"
+// (scoreboard testdata/audio.wav) in 100 ms frames, padding sent as one frame
+// before the commit: without it the transcript is "Ora". Shifting the clip by
+// 0 to 140 ms of leading silence in 20 ms steps, the shortest padding giving
+// "Orange" ranged from at most 100 ms to 300 ms; 280 ms still gave "Orang" at
+// 80 and 100 ms shifts, while 320 ms through 1000 ms gave "Orange" at every
+// shift. 640 ms is twice that worst case. The clip upsampled to 48 and
+// 96 kHz also gave "Orange" with 640 ms in one frame, 122880 bytes at 96 kHz.
+//
+// Only nemotron-3.5 pads: nemotron-en transcribed "Orange" unchanged with 0 to
+// 1000 ms of padding, while parakeet-ctc's "orange" became "p" or "pant" with
+// 80 ms or more.
+const commitPaddingMS = 640
+
+// dialSession opens a session on srv for PCM at rate in language code; an
+// empty code lets the model choose. padding is the bytes of silence sent
+// before the commit.
+func dialSession(ctx context.Context, srv *speech.Server, rate int, code string, padding int) (*session, error) {
+	conn, _, err := websocket.Dial(ctx, srv.URL+"/v1/audio/transcriptions/realtime", &websocket.DialOptions{HTTPClient: srv.Client}) //nolint:bodyclose // coder/websocket owns the response body.
+	if err != nil {
+		return nil, fmt.Errorf("open realtime transcription: %w", err)
+	}
+	// Each event carries at most a segment's transcript.
+	conn.SetReadLimit(1 << 20)
+	if err := startRealtime(ctx, conn, rate, code); err != nil {
+		_ = conn.CloseNow()
+		return nil, err
+	}
+	info := genai.RealtimeSessionInfo{
+		InputFormat:     genai.AudioFormat{SampleRate: rate},
+		InputModalities: []genai.Modality{genai.ModalityAudio},
+		TurnDetection:   genai.RealtimeTurnManual,
+		Capabilities:    genai.RealtimeCapabilities{AudioCommit: true},
+	}
+	return &session{conn: conn, info: info, padding: padding}, nil
+}
+
 // startRealtime configures the session before audio, which the server
 // requires.
 func startRealtime(ctx context.Context, conn *websocket.Conn, sampleRate int, code string) error {
 	if err := expectEvent(ctx, conn, "session.created"); err != nil {
 		return err
 	}
-	update := struct {
-		Type    string `json:"type"`
-		Session struct {
-			SampleRate int    `json:"sample_rate"`
-			Language   string `json:"language,omitempty"`
-		} `json:"session"`
-	}{Type: "session.update"}
-	update.Session.SampleRate = sampleRate
-	update.Session.Language = code
+	update := sessionUpdate{Type: "session.update", Session: sessionConfig{SampleRate: sampleRate, Language: code}}
 	if err := wsjson.Write(ctx, conn, update); err != nil {
 		return fmt.Errorf("configure realtime transcription: %w", err)
 	}
@@ -216,6 +297,18 @@ func expectEvent(ctx context.Context, conn *websocket.Conn, want string) error {
 		return fmt.Errorf("realtime transcription sent %q instead of %q", ev.Type, want)
 	}
 	return nil
+}
+
+// sessionUpdate is the client event that configures a realtime session.
+type sessionUpdate struct {
+	Type    string        `json:"type"`
+	Session sessionConfig `json:"session"`
+}
+
+// sessionConfig is the audio input of a realtime session.
+type sessionConfig struct {
+	SampleRate int    `json:"sample_rate"`
+	Language   string `json:"language,omitempty"`
 }
 
 // joinSegments joins transcript segments with a space, except next to a
