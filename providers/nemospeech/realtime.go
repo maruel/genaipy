@@ -8,8 +8,11 @@ package nemospeech
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"net"
 	"strings"
@@ -18,7 +21,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
 	"github.com/maruel/genaipy/internal/speech"
@@ -115,6 +117,10 @@ type session struct {
 	info genai.RealtimeSessionInfo
 	// padding is the bytes of silence Send writes before the commit.
 	padding int
+	// dec decodes every server message; only the receiver uses it.
+	dec jsontext.Decoder
+	// enc encodes every client message, under mu once the session is shared.
+	enc jsontext.Encoder
 
 	// Receiver-owned, so a consumer that stops early and receives again loses
 	// nothing: text is the completed segments, partial the current segment's
@@ -165,7 +171,7 @@ func (s *session) Send(ctx context.Context, in genai.RealtimeInput) error {
 				return fmt.Errorf("send realtime audio: %w", err)
 			}
 		}
-		if err := wsjson.Write(ctx, s.conn, map[string]string{"type": "input_audio_buffer.commit"}); err != nil {
+		if err := s.write(ctx, map[string]string{"type": "input_audio_buffer.commit"}); err != nil {
 			return fmt.Errorf("commit realtime audio: %w", err)
 		}
 		s.committed = true
@@ -189,7 +195,7 @@ func (s *session) Receive(ctx context.Context) iter.Seq2[genai.RealtimeEvent, er
 				continue
 			}
 			var ev realtimeEvent
-			if err := wsjson.Read(ctx, s.conn, &ev); err != nil {
+			if err := read(ctx, s.conn, &s.dec, &ev); err != nil {
 				yield(genai.RealtimeEvent{}, fmt.Errorf("read realtime transcription: %w", err))
 				return
 			}
@@ -259,35 +265,34 @@ func dialSession(ctx context.Context, srv *speech.Server, rate int, code string,
 	}
 	// Each event carries at most a segment's transcript.
 	conn.SetReadLimit(1 << 20)
-	if err := startRealtime(ctx, conn, rate, code); err != nil {
-		_ = conn.CloseNow()
-		return nil, err
-	}
-	info := genai.RealtimeSessionInfo{
+	s := &session{conn: conn, padding: padding, info: genai.RealtimeSessionInfo{
 		InputFormat:     genai.AudioFormat{SampleRate: rate},
 		InputModalities: []genai.Modality{genai.ModalityAudio},
 		TurnDetection:   genai.RealtimeTurnManual,
 		Capabilities:    genai.RealtimeCapabilities{AudioCommit: true},
+	}}
+	if err := s.start(ctx, rate, code); err != nil {
+		_ = conn.CloseNow()
+		return nil, err
 	}
-	return &session{conn: conn, info: info, padding: padding}, nil
+	return s, nil
 }
 
-// startRealtime configures the session before audio, which the server
-// requires.
-func startRealtime(ctx context.Context, conn *websocket.Conn, sampleRate int, code string) error {
-	if err := expectEvent(ctx, conn, "session.created"); err != nil {
+// start configures the session before audio, which the server requires.
+func (s *session) start(ctx context.Context, sampleRate int, code string) error {
+	if err := s.expectEvent(ctx, "session.created"); err != nil {
 		return err
 	}
 	update := sessionUpdate{Type: "session.update", Session: sessionConfig{SampleRate: sampleRate, Language: code}}
-	if err := wsjson.Write(ctx, conn, update); err != nil {
+	if err := s.write(ctx, update); err != nil {
 		return fmt.Errorf("configure realtime transcription: %w", err)
 	}
-	return expectEvent(ctx, conn, "session.updated")
+	return s.expectEvent(ctx, "session.updated")
 }
 
-func expectEvent(ctx context.Context, conn *websocket.Conn, want string) error {
+func (s *session) expectEvent(ctx context.Context, want string) error {
 	var ev realtimeEvent
-	if err := wsjson.Read(ctx, conn, &ev); err != nil {
+	if err := read(ctx, s.conn, &s.dec, &ev); err != nil {
 		return fmt.Errorf("read realtime transcription: %w", err)
 	}
 	if ev.Error != nil {
@@ -309,6 +314,43 @@ type sessionUpdate struct {
 type sessionConfig struct {
 	SampleRate int    `json:"sample_rate"`
 	Language   string `json:"language,omitempty"`
+}
+
+// read decodes the next message into v with dec, reused across messages.
+// Invalid UTF-8 in a string decodes as U+FFFD, so a stray byte in a transcript
+// does not end the session. A message that does not hold exactly one JSON value
+// closes the connection with StatusInvalidFramePayloadData.
+func read(ctx context.Context, conn *websocket.Conn, dec *jsontext.Decoder, v any) error {
+	_, r, err := conn.Reader(ctx)
+	if err != nil {
+		return err
+	}
+	dec.Reset(r, jsontext.AllowInvalidUTF8(true))
+	if err = json.UnmarshalDecode(dec, v); err == nil {
+		// Reading to the end also drains the message, which the connection
+		// requires before the next one.
+		if _, err = dec.ReadToken(); errors.Is(err, io.EOF) {
+			return nil
+		} else if err == nil {
+			err = errors.New("trailing data after the JSON value")
+		}
+	}
+	_ = conn.Close(websocket.StatusInvalidFramePayloadData, "failed to decode JSON")
+	return fmt.Errorf("decode JSON message: %w", err)
+}
+
+// write sends v as one text message, encoded with s.enc.
+func (s *session) write(ctx context.Context, v any) error {
+	w, err := s.conn.Writer(ctx, websocket.MessageText)
+	if err != nil {
+		return err
+	}
+	s.enc.Reset(w)
+	if err := json.MarshalEncode(&s.enc, v); err != nil {
+		_ = w.Close()
+		return fmt.Errorf("encode JSON message: %w", err)
+	}
+	return w.Close()
 }
 
 // joinSegments joins transcript segments with a space, except next to a

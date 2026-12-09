@@ -8,7 +8,7 @@ package nemospeech
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"iter"
@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
 )
@@ -215,7 +214,7 @@ func TestClient(t *testing.T) {
 			t.Parallel()
 			t.Run("streaming unsupported", func(t *testing.T) {
 				t.Parallel()
-				f := &realtimeServer{created: json.RawMessage(`{"type":"error","error":{"message":"complete audio only","code":"streaming_unsupported"}}`)}
+				f := &realtimeServer{created: []byte(`{"type":"error","error":{"message":"complete audio only","code":"streaming_unsupported"}}`)}
 				_, err := realtimeRecognizer(t, f.start(t), ParakeetCTC).ConnectRealtime(t.Context(), genai.RealtimeOptionTranscription{})
 				if err == nil || !strings.Contains(err.Error(), "streaming_unsupported") {
 					t.Fatalf("error = %v", err)
@@ -364,7 +363,7 @@ func TestJoinSegments(t *testing.T) {
 // session.update, then answers each binary frame with the next events of
 // script and the commit with the events of commit.
 type realtimeServer struct {
-	created json.RawMessage
+	created []byte
 	script  [][]string
 	commit  []string
 
@@ -398,13 +397,13 @@ func (f *realtimeServer) start(t *testing.T) string {
 func (f *realtimeServer) serve(ctx context.Context, conn *websocket.Conn) {
 	created := f.created
 	if created == nil {
-		created = json.RawMessage(`{"type":"session.created","session":{"sample_rate":16000}}`)
+		created = []byte(`{"type":"session.created","session":{"sample_rate":16000}}`)
 	}
 	if conn.Write(ctx, websocket.MessageText, created) != nil || !strings.Contains(string(created), "session.created") {
 		return
 	}
 	var update map[string]any
-	if wsjson.Read(ctx, conn, &update) != nil {
+	if _, data, err := conn.Read(ctx); err != nil || json.Unmarshal(data, &update) != nil {
 		return
 	}
 	f.update <- update

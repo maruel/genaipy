@@ -10,7 +10,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -54,7 +55,7 @@ func (c *Client) Synthesize(ctx context.Context, voice Voice, text string) iter.
 		if text == "" {
 			return
 		}
-		data, err := json.Marshal(request{Text: text, Voice: cmp.Or(voice.Name, DefaultVoice), Language: voice.Language})
+		data, err := json.Marshal(request{Text: text, Voice: cmp.Or(voice.Name, DefaultVoice), Language: voice.Language}, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			yield(nil, fmt.Errorf("encode KittenTTS request: %w", err))
 			return

@@ -9,7 +9,7 @@ package crispasrsrv
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -59,7 +59,7 @@ func fakeServe(args []string) int {
 		_, _ = w.Write([]byte(`{"status": "ok", "backend": "cohere_v2"}`))
 	})
 	mux.HandleFunc("POST /v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewEncoder(w).Encode(map[string]string{"text": filepath.Base(*model) + " " + r.FormValue("language")}); err != nil {
+		if err := json.MarshalWrite(w, map[string]string{"text": filepath.Base(*model) + " " + r.FormValue("language")}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})

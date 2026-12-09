@@ -8,6 +8,8 @@ package vosk
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +21,6 @@ import (
 	"sync/atomic"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
 )
@@ -52,6 +53,8 @@ type alternative struct {
 type session struct {
 	conn *websocket.Conn
 	info genai.RealtimeSessionInfo
+	// dec decodes every result; only the receiver uses it.
+	dec jsontext.Decoder
 	// last is the 1-based index of the reply to eofMessage, zero before
 	// Commit. Send stores it before writing eofMessage, so Receive reads it
 	// without waiting behind a blocked write.
@@ -79,8 +82,7 @@ func dialSession(ctx context.Context, client *http.Client, remote string, format
 	// A result carries at most an utterance's transcript.
 	conn.SetReadLimit(1 << 20)
 	// The configuration precedes audio and has no reply.
-	config := map[string]map[string]int{"config": {"sample_rate": format.SampleRate}}
-	if err := wsjson.Write(ctx, conn, config); err != nil {
+	if err := writeConfig(ctx, conn, format.SampleRate); err != nil {
 		_ = conn.CloseNow()
 		return nil, fmt.Errorf("configure vosk transcription: %w", err)
 	}
@@ -161,7 +163,7 @@ func (s *session) Receive(ctx context.Context) iter.Seq2[genai.RealtimeEvent, er
 				return
 			}
 			var r result
-			if err := wsjson.Read(ctx, s.conn, &r); err != nil {
+			if err := read(ctx, s.conn, &s.dec, &r); err != nil {
 				yield(genai.RealtimeEvent{}, fmt.Errorf("read vosk transcription: %w", err))
 				return
 			}
@@ -210,3 +212,40 @@ func (s *session) join(phrase string) string {
 }
 
 var _ genai.RealtimeSession = (*session)(nil)
+
+// writeConfig sends the configuration, the session's only JSON message. The
+// encoder ends it with a newline, as released versions sent it.
+func writeConfig(ctx context.Context, conn *websocket.Conn, sampleRate int) error {
+	w, err := conn.Writer(ctx, websocket.MessageText)
+	if err != nil {
+		return err
+	}
+	if err := json.MarshalEncode(jsontext.NewEncoder(w), map[string]map[string]int{"config": {"sample_rate": sampleRate}}); err != nil {
+		_ = w.Close()
+		return err
+	}
+	return w.Close()
+}
+
+// read decodes the next message into v with dec, reused across messages.
+// Invalid UTF-8 in a string decodes as U+FFFD, so a stray byte in a transcript
+// does not end the session. A message that does not hold exactly one JSON value
+// closes the connection with StatusInvalidFramePayloadData.
+func read(ctx context.Context, conn *websocket.Conn, dec *jsontext.Decoder, v any) error {
+	_, r, err := conn.Reader(ctx)
+	if err != nil {
+		return err
+	}
+	dec.Reset(r, jsontext.AllowInvalidUTF8(true))
+	if err = json.UnmarshalDecode(dec, v); err == nil {
+		// Reading to the end also drains the message, which the connection
+		// requires before the next one.
+		if _, err = dec.ReadToken(); errors.Is(err, io.EOF) {
+			return nil
+		} else if err == nil {
+			err = errors.New("trailing data after the JSON value")
+		}
+	}
+	_ = conn.Close(websocket.StatusInvalidFramePayloadData, "failed to decode JSON")
+	return fmt.Errorf("decode JSON message: %w", err)
+}

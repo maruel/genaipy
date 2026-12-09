@@ -11,7 +11,8 @@ package speech
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -122,7 +123,8 @@ func (s *Server) Transcribe(ctx context.Context, file io.ReadSeeker, filename, l
 		return "", errors.New("transcription response exceeds 1 MiB")
 	}
 	var r response
-	jsonErr := json.Unmarshal(data, &r)
+	// Invalid UTF-8 in a transcript decodes as U+FFFD instead of losing it.
+	jsonErr := json.Unmarshal(data, &r, jsontext.AllowInvalidUTF8(true))
 	switch {
 	case jsonErr == nil && r.Error != nil:
 		return "", fmt.Errorf("transcription server HTTP %s: %s", resp.Status, r.Error.Message)

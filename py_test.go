@@ -9,7 +9,7 @@ package genaipy
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"log/slog"
 	"net/http"
 	"os"
@@ -175,7 +175,7 @@ func TestServer(t *testing.T) {
 		var got struct {
 			Image []byte `json:"image"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		if err := json.UnmarshalRead(resp.Body, &got); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(got.Image, []byte("png")) {

@@ -9,7 +9,7 @@ package kittentts
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -22,7 +22,7 @@ func TestClient(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req request
-		if r.URL.Path != "/synthesize" || json.NewDecoder(r.Body).Decode(&req) != nil {
+		if r.URL.Path != "/synthesize" || json.UnmarshalRead(r.Body, &req) != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}

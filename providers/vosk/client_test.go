@@ -7,6 +7,7 @@
 package vosk
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -17,7 +18,6 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
 )
@@ -45,7 +45,7 @@ func (f *fakeServer) start(t *testing.T) string {
 		defer func() { _ = conn.CloseNow() }()
 		ctx := r.Context()
 		var config map[string]map[string]int
-		if wsjson.Read(ctx, conn, &config) != nil {
+		if _, data, err := conn.Read(ctx); err != nil || json.Unmarshal(data, &config) != nil {
 			return
 		}
 		f.config <- config

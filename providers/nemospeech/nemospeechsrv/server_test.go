@@ -9,7 +9,7 @@ package nemospeechsrv
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -76,7 +76,7 @@ func fakeServe(args []string) int {
 				lang = string(b)
 			}
 		}
-		if err := json.NewEncoder(w).Encode(map[string]string{"text": *model + " " + lang}); err != nil {
+		if err := json.MarshalWrite(w, map[string]string{"text": *model + " " + lang}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})
