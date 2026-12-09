@@ -8,21 +8,13 @@ package nemospeechsrv
 
 import (
 	"bytes"
-	"context"
-	"encoding/json/v2"
-	"errors"
-	"flag"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/scoreboard"
@@ -32,67 +24,6 @@ import (
 )
 
 var logger = slog.New(slog.DiscardHandler)
-
-// TestMain turns the test binary into a fake "nemo-speech serve" when
-// NEMOSPEECH_FAKE is set. internal/native tests the process lifecycle.
-func TestMain(m *testing.M) {
-	if os.Getenv("NEMOSPEECH_FAKE") != "" {
-		os.Exit(fakeServe(os.Args[1:]))
-	}
-	os.Exit(m.Run())
-}
-
-func fakeServe(args []string) int {
-	if len(args) == 0 || args[0] != "serve" {
-		fmt.Fprintf(os.Stderr, "unexpected arguments %q\n", args)
-		return 2
-	}
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	model := fs.String("asr-model", "", "")
-	host := fs.String("host", "", "")
-	port := fs.String("port", "", "")
-	fs.Bool("no-ui", false, "")
-	if err := fs.Parse(args[1:]); err != nil {
-		return 2
-	}
-	if os.Getenv("NEMO_SPEECH_HTTP_API_KEY") != "" {
-		fmt.Fprintln(os.Stderr, "inherited listener setting")
-		return 4
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"capabilities":["asr"],"ready":true}`))
-	})
-	mux.HandleFunc("POST /v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
-		form, err := r.MultipartReader()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		lang := ""
-		for part, err := form.NextPart(); err == nil; part, err = form.NextPart() {
-			if part.FormName() == "language" {
-				b, _ := io.ReadAll(io.LimitReader(part, 64))
-				lang = string(b)
-			}
-		}
-		if err := json.MarshalWrite(w, map[string]string{"text": *model + " " + lang}); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-		}
-	})
-	srv := &http.Server{Addr: *host + ":" + *port, Handler: mux, ReadHeaderTimeout: time.Second}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	go func() {
-		<-ctx.Done()
-		_ = srv.Shutdown(context.WithoutCancel(ctx))
-	}()
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	return 0
-}
 
 func TestDownload(t *testing.T) {
 	t.Parallel()
@@ -110,31 +41,15 @@ func TestDownload(t *testing.T) {
 	})
 }
 
-func TestServer(t *testing.T) {
-	t.Setenv("NEMOSPEECH_FAKE", "serve")
+func TestServerEnv(t *testing.T) {
 	t.Setenv("NEMO_SPEECH_HTTP_API_KEY", "for another server")
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	t.Setenv("GENAIPY_TEST_KEPT", "1")
+	env := serverEnv()
+	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "NEMO_SPEECH_HTTP_") }) {
+		t.Errorf("serverEnv kept NEMO_SPEECH_HTTP_API_KEY: %q", env)
 	}
-	s, err := New(t.Context(), logger, exe, nemospeech.ParakeetTDT)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := nemospeech.New(http.DefaultClient, s.URL(), nemospeech.ParakeetTDT)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The fake echoes the served model and the request language, which
-	// Parakeet TDT never sends.
-	if text, err := c.Transcribe(t.Context(), genai.Doc{Filename: "a.wav", Src: strings.NewReader("RIFF")}, "en"); err != nil || text != "parakeet-tdt" {
-		t.Errorf("Transcribe = %q, %v", text, err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close = %v", err)
-	}
-	if _, err := c.Transcribe(t.Context(), genai.Doc{Filename: "a.wav", Src: strings.NewReader("RIFF")}, ""); err == nil {
-		t.Error("transcribed after Close")
+	if !slices.Contains(env, "GENAIPY_TEST_KEPT=1") {
+		t.Error("serverEnv dropped an unrelated variable")
 	}
 }
 

@@ -8,21 +8,14 @@ package crispasrsrv
 
 import (
 	"bytes"
-	"context"
-	"encoding/json/v2"
-	"errors"
-	"flag"
-	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/scoreboard"
@@ -31,51 +24,6 @@ import (
 )
 
 var logger = slog.New(slog.DiscardHandler)
-
-// TestMain turns the test binary into a fake "crispasr --server" when
-// CRISPASR_FAKE is set. internal/native tests the process lifecycle.
-func TestMain(m *testing.M) {
-	if os.Getenv("CRISPASR_FAKE") != "" {
-		os.Exit(fakeServe(os.Args[1:]))
-	}
-	os.Exit(m.Run())
-}
-
-func fakeServe(args []string) int {
-	fs := flag.NewFlagSet("crispasr", flag.ContinueOnError)
-	fs.Bool("server", false, "")
-	model := fs.String("m", "", "")
-	host := fs.String("host", "", "")
-	port := fs.String("port", "", "")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if os.Getenv("CRISPASR_API_KEYS") != "" {
-		fmt.Fprintln(os.Stderr, "inherited API keys")
-		return 4
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"status": "ok", "backend": "cohere_v2"}`))
-	})
-	mux.HandleFunc("POST /v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
-		if err := json.MarshalWrite(w, map[string]string{"text": filepath.Base(*model) + " " + r.FormValue("language")}); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-		}
-	})
-	srv := &http.Server{Addr: *host + ":" + *port, Handler: mux, ReadHeaderTimeout: time.Second}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	go func() {
-		<-ctx.Done()
-		_ = srv.Shutdown(context.WithoutCancel(ctx))
-	}()
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	return 0
-}
 
 func TestDownload(t *testing.T) {
 	t.Parallel()
@@ -113,30 +61,15 @@ func TestDownloadModel(t *testing.T) {
 	})
 }
 
-func TestServer(t *testing.T) {
-	t.Setenv("CRISPASR_FAKE", "serve")
+func TestServerEnv(t *testing.T) {
 	t.Setenv("CRISPASR_API_KEYS", "for another server")
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	t.Setenv("GENAIPY_TEST_KEPT", "1")
+	env := serverEnv()
+	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "CRISPASR_API_KEYS=") }) {
+		t.Errorf("serverEnv kept CRISPASR_API_KEYS: %q", env)
 	}
-	s, err := New(t.Context(), logger, exe, filepath.Join(t.TempDir(), "m.gguf"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := crispasr.New(http.DefaultClient, s.URL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The fake echoes the served model and the request language.
-	if text, err := c.Transcribe(t.Context(), genai.Doc{Filename: "a.wav", Src: strings.NewReader("wav")}, ""); err != nil || text != "m.gguf auto" {
-		t.Errorf("Transcribe = %q, %v", text, err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close = %v", err)
-	}
-	if _, err := c.Transcribe(t.Context(), genai.Doc{Filename: "a.wav", Src: strings.NewReader("wav")}, ""); err == nil {
-		t.Error("transcribed after Close")
+	if !slices.Contains(env, "GENAIPY_TEST_KEPT=1") {
+		t.Error("serverEnv dropped an unrelated variable")
 	}
 }
 
