@@ -81,7 +81,9 @@ func fakeServe(mode string, args []string) int {
 				lang = string(b)
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"text": *model + " " + lang})
+		if err := json.NewEncoder(w).Encode(map[string]string{"text": *model + " " + lang}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	})
 	srv := &http.Server{Addr: *host + ":" + *port, Handler: mux, ReadHeaderTimeout: time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
