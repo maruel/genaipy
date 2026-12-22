@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// CrispASR client: Cohere Transcribe 2 models, batch transcription, OpenAI-compatible request/response
+
 // Package crispasr transcribes speech with Cohere Transcribe 2 via CrispASR.
 //
 // The client uploads one audio file at a time to a CrispASR server, such as

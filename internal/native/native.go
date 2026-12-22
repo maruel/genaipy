@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// Native server process: free loopback port, readiness polling, log forwarding, shutdown
+
 // Package native runs a native HTTP server executable on a loopback port.
 package native
 

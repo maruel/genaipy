@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// Speech client shared code: server URL rules, language tags, POST /v1/audio/transcriptions upload
+
 // Package speech holds what the speech clients share.
 //
 // It owns the server URL rules, the spoken-language rule and the batch POST

@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// Vosk worker launcher: pinned uv and vosk package, model archive download, SHA-256
+
 // Package vosksrv runs the Vosk ASR worker for the vosk client.
 //
 // The pinned uv installs the pinned vosk Python package, whose wheels carry

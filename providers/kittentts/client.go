@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// KittenTTS client: POST /synthesize, default voice, PCM chunk iterator
+
 // Package kittentts synthesizes speech through a KittenTTS worker, such as
 // one kittenttssrv runs.
 package kittentts

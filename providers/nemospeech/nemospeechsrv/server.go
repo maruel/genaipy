@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// NeMo-Speech.cpp server launcher: pinned release per backend, SHA-256, nemo-speech serve, model cache
+
 // Package nemospeechsrv runs NVIDIA NeMo-Speech.cpp as a managed local ASR
 // server for [github.com/maruel/genaipy/providers/nemospeech].
 //

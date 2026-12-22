@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// CrispASR server launcher: pinned CPU release, GGUF model download, SHA-256, crispasr --server
+
 // Package crispasrsrv runs CrispASR as a local server for the crispasr client.
 //
 // [Download] fetches the pinned CPU release build, verified against the SHA-256

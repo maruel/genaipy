@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// Worker process: stdin lifeline, stdout ready-line URL, loopback HTTP, shutdown
+
 // Package worker runs a loopback HTTP worker process whose stdin is its
 // lifeline and whose first stdout line announces its URL.
 package worker

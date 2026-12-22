@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// Vosk client: model languages, realtime session options, provider capabilities
+
 // Package vosk transcribes speech through a Vosk server, such as one vosksrv
 // runs or alphacep/vosk-server's WebSocket server.
 //

@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// NeMo-Speech.cpp client: Parakeet and Nemotron models, WAV transcription, provider capabilities
+
 // Package nemospeech transcribes speech through an NVIDIA NeMo-Speech.cpp
 // server, such as one nemospeechsrv runs.
 //

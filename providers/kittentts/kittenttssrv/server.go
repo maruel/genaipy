@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// KittenTTS worker launcher: uv command, Python worker.py, config normalization, ready line
+
 // Package kittenttssrv runs the Python KittenTTS worker for the kittentts
 // client.
 package kittenttssrv

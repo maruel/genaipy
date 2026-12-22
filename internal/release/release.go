@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// Release downloads: SHA-256 verification, published digests, tar.gz/zip extraction, install markers
+
 // Package release installs release archives and files verified by SHA-256.
 package release
 

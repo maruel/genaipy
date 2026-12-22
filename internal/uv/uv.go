@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// Pinned uv install: astral-sh/uv release URL per platform, user cache directory
+
 // Package uv installs the pinned uv release that runs the Python workers.
 //
 // Workers do not depend on a uv on PATH. The pinned binary shares uv's own

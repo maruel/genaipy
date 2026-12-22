@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// test helpers: RECORD modes, HTTP/WebSocket recording and replay, request matching, failed-test rerun
+
 // Package recordtest replays recorded test exchanges with real local servers.
 //
 // It records the HTTP and WebSocket exchanges of tests with the real servers

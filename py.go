@@ -2,6 +2,8 @@
 // Use of this source code is governed under the Apache License, Version 2.0
 // that can be found in the LICENSE file.
 
+// Python script servers: ImageGen and LLM scripts, uv dependencies, torch/transformers/diffusers bounds
+
 // Package genaipy provides Python backends for genai.
 package genaipy
 

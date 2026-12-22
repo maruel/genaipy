@@ -1,0 +1,63 @@
+# File index
+
+Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
+
+- `.custom-gcl.yml`: Build the golangci-lint binary with the shared project linters.
+- `.github/workflows/release-start.yml`: Publish genaipy releases after push CI succeeds for the selected commit.
+- `.github/workflows/test.yml`: Offline cross-platform tests, race checks, and static validation.
+- `.golangci.yml`: Static analysis and formatting rules for the Go code.
+- `AGENTS.md`: Working in genaipy
+- `Makefile`: Build, test, lint, and format the repository.
+- `README.md`: genaipy
+- `RELEASE_NOTES.md`: Pending genaipy release notes
+- `image_gen.py`: Runs Segmind SSD-1B with the LCM LoRA to generate images.
+- `internal/native/native.go`: Native server process: free loopback port, readiness polling, log forwarding, shutdown
+- `internal/native/native_test.go`: Tests for native server readiness, startup failures and process ownership.
+- `internal/recordtest/recordtest.go`: test helpers: RECORD modes, HTTP/WebSocket recording and replay, request matching, failed-test rerun
+- `internal/release/release.go`: Release downloads: SHA-256 verification, published digests, tar.gz/zip extraction, install markers
+- `internal/release/release_test.go`: Tests for release download verification, archive safety, install reuse and locking.
+- `internal/speech/speech.go`: Speech client shared code: server URL rules, language tags, POST /v1/audio/transcriptions upload
+- `internal/speech/speech_test.go`: Tests for server URL rules, the language rule and batch transcription requests.
+- `internal/uv/uv.go`: Pinned uv install: astral-sh/uv release URL per platform, user cache directory
+- `internal/worker/console_other.go`: Console handling for child processes outside Windows.
+- `internal/worker/console_windows.go`: Console handling for child processes on Windows.
+- `internal/worker/worker.go`: Worker process: stdin lifeline, stdout ready-line URL, loopback HTTP, shutdown
+- `internal/worker/worker_test.go`: Tests for worker readiness, startup failures and process ownership.
+- `llm.py`: Runs a LLM.
+- `mistral_test.py`: Test Mistral tokenization with native tools support.
+- `providers/crispasr/client.go`: CrispASR client: Cohere Transcribe 2 models, batch transcription, OpenAI-compatible request/response
+- `providers/crispasr/client_test.go`: Tests for CrispASR client configuration, languages and uploads.
+- `providers/crispasr/crispasrsrv/server.go`: CrispASR server launcher: pinned CPU release, GGUF model download, SHA-256, crispasr --server
+- `providers/crispasr/crispasrsrv/server_test.go`: Lifecycle tests with a fake crispasr, and recorded real transcriptions.
+- `providers/kittentts/client.go`: KittenTTS client: POST /synthesize, default voice, PCM chunk iterator
+- `providers/kittentts/client_test.go`: Tests for KittenTTS synthesis requests and streamed responses.
+- `providers/kittentts/kittenttssrv/server.go`: KittenTTS worker launcher: uv command, Python worker.py, config normalization, ready line
+- `providers/kittentts/kittenttssrv/server_test.go`: Tests for the KittenTTS worker command, configuration and readiness.
+- `providers/kittentts/kittenttssrv/worker.py`: KittenTTS HTTP worker serving chunked 24 kHz mono S16LE speech.
+- `providers/kittentts/pcm.go`: Aligned framing of the worker's streamed PCM.
+- `providers/kittentts/pcm_test.go`: Tests for aligned PCM streaming, owned storage and stream errors.
+- `providers/kittentts/voices.go`: Built-in voices of the supported KittenTTS models and the language each speaks.
+- `providers/kittentts/voices_test.go`: Tests for the voice tables' ordering, uniqueness and model lookup errors.
+- `providers/nemospeech/client.go`: NeMo-Speech.cpp client: Parakeet and Nemotron models, WAV transcription, provider capabilities
+- `providers/nemospeech/client_test.go`: Tests for NeMo-Speech.cpp transcription uploads, realtime sessions and language support.
+- `providers/nemospeech/language.go`: Spoken-language mappings from a BCP 47 tag to a model's request value.
+- `providers/nemospeech/nemospeechsrv/server.go`: NeMo-Speech.cpp server launcher: pinned release per backend, SHA-256, nemo-speech serve, model cache
+- `providers/nemospeech/nemospeechsrv/server_test.go`: Lifecycle tests with a fake nemo-speech, and recorded real transcriptions.
+- `providers/nemospeech/realtime.go`: NeMo-Speech.cpp realtime transcription as a genai.RealtimeSession.
+- `providers/vosk/client.go`: Vosk client: model languages, realtime session options, provider capabilities
+- `providers/vosk/client_test.go`: Tests for Vosk transcription sessions against a fake vosk-server.
+- `providers/vosk/realtime.go`: Vosk WebSocket transcription as a genai.RealtimeSession.
+- `providers/vosk/vosksrv/server.go`: Vosk worker launcher: pinned uv and vosk package, model archive download, SHA-256
+- `providers/vosk/vosksrv/server_test.go`: Worker tests with a fake native recognizer, and recorded real transcriptions.
+- `providers/vosk/vosksrv/worker.py`: Managed Vosk worker: the vosk-server WebSocket protocol on a loopback port.
+- `py.go`: Python script servers: ImageGen and LLM scripts, uv dependencies, torch/transformers/diffusers bounds
+- `py_test.go`: Script tests through a fake uv with stubbed model libraries, and a recorded llm.py reply.
+- `pyproject.toml`: Python development environment and tool configuration.
+- `scripts/check-staged.sh`: Checks staged files and the file index before committing.
+- `scripts/install-git-hooks.sh`: Configures this checkout to run the repository's versioned Git hooks.
+- `scripts/lint_binaries.py`: Lint git-tracked files for unexpected binary data and executable files.
+- `scripts/update_agents_file_index.py`: AGENTS_INDEX.md generation, first-line topic validation
+- `setup-test.sh`: Prepare the manual Mistral tokenization environment.
+- `tests/test_kittentts_worker.py`: Offline KittenTTS worker request validation and streaming failure tests.
+- `tests/test_servers.py`: Offline HTTP protocol regressions; model libraries are replaced at import.
+- `tests/test_vosk_worker.py`: Offline tests for the Vosk worker's WebSocket framing and protocol errors.
