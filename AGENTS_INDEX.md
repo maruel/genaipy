@@ -3,7 +3,7 @@
 Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
 
 - `.custom-gcl.yml`: Build the golangci-lint binary with the shared project linters.
-- `.github/workflows/release-start.yml`: Publish genaipy releases after push CI succeeds for the selected commit.
+- `.github/workflows/release-start.yml`: Publish the Go module through the shared maruel/release workflow after push CI.
 - `.github/workflows/test.yml`: Offline cross-platform tests, race checks, and static validation.
 - `.golangci.yml`: Static analysis and formatting rules for the Go code.
 - `AGENTS.md`: Working in genaipy
